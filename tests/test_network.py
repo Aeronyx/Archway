@@ -4,21 +4,30 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import ssl
 import sys
 import tempfile
 import threading
 import unittest
+import urllib.error
+import urllib.request
 from http.server import HTTPServer
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 import mock_site                                             # noqa: E402
-from archway import room                                     # noqa: E402
+from archway import room, tls                                # noqa: E402
 from archway.apclient import ApSession, DataPackage          # noqa: E402
 from archway.ws import ConnectionClosed, WebSocket           # noqa: E402
 from tests.fakes import Conn, FakeApServer, FakeWsServer, closed_port   # noqa: E402
+
+
+class QuietSite(mock_site.Handler):
+    def log_message(self, fmt, *args) -> None:               # the stand-in site need not narrate the tests
+        pass
 
 
 class WebSocketTests(unittest.IsolatedAsyncioTestCase):
@@ -112,8 +121,9 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
     async def _site(self, live: int, dead: int) -> tuple[HTTPServer, str]:
         mock_site.LIVE_PORT, mock_site.DEAD_PORT = live, dead
         mock_site.state.clear()
-        site = HTTPServer(("127.0.0.1", 0), mock_site.Handler)
+        site = HTTPServer(("127.0.0.1", 0), QuietSite)
         threading.Thread(target=site.serve_forever, daemon=True).start()
+        self.addCleanup(site.server_close)
         self.addCleanup(site.shutdown)
         return site, f"http://127.0.0.1:{site.server_address[1]}/room/"
 
@@ -140,6 +150,19 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(found.woken)
             self.assertTrue(mock_site.state["SLEEPxxxxx"]["woken"])
 
+    async def test_looking_a_room_up_never_wakes_it(self) -> None:
+        async with FakeApServer() as server:
+            dead = closed_port()
+            _site, base = await self._site(server.port, dead)
+            found, status = await room.locate(room.parse_room_url(base + "SLEEPxxxxx"), ap_host="127.0.0.1",
+                                              expected_seed="seed-123", known_bad=f"127.0.0.1:{dead}")
+            self.assertIsNone(found)
+            self.assertTrue(status.answered)
+            self.assertFalse(mock_site.state["SLEEPxxxxx"]["woken"])
+            found, _status = await room.locate(room.parse_room_url(base + "UPxxxxxxxx"), ap_host="127.0.0.1",
+                                               expected_seed="seed-123")
+            self.assertEqual(found.address, f"127.0.0.1:{server.port}")
+
     async def test_someone_elses_room_on_the_port_is_not_accepted(self) -> None:
         async with FakeApServer(seed="another-multiworld") as server:
             _site, base = await self._site(server.port, closed_port())
@@ -152,6 +175,51 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         urls = room.parse_room_url(f"http://127.0.0.1:{closed_port()}/room/UPxxxxxxxx")
         found = await asyncio.wait_for(room.find_room(urls, ap_host="127.0.0.1", wake_seconds=30), 15)
         self.assertIsNone(found)
+
+
+class Reply:
+    """What urlopen hands back, as far as _http_get uses it."""
+
+    def __enter__(self) -> "Reply":
+        return self
+
+    def __exit__(self, *_exc) -> bool:
+        return False
+
+    def read(self, _limit: int) -> bytes:
+        return b'{"ok": true}'
+
+
+class CertificateTests(unittest.TestCase):
+    def test_checking_is_never_off(self) -> None:
+        contexts = tls.contexts()
+        self.assertTrue(contexts)
+        for context in contexts:
+            self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+            self.assertTrue(context.check_hostname)
+
+    def test_another_source_of_roots_is_tried_only_when_the_certificate_is_refused(self) -> None:
+        first, second, calls = object(), object(), []
+
+        def expired_on_first(_request, timeout=0, context=None):
+            calls.append(context)
+            if context is first:
+                raise urllib.error.URLError(ssl.SSLCertVerificationError("certificate has expired"))
+            return Reply()
+
+        def site_down(_request, timeout=0, context=None):
+            calls.append(context)
+            raise urllib.error.URLError(OSError("nobody there"))
+
+        with mock.patch.object(tls, "contexts", lambda: [first, second]), \
+                mock.patch.object(tls, "worked", lambda context: calls.append(("worked", context))):
+            with mock.patch.object(urllib.request, "urlopen", expired_on_first):
+                self.assertEqual(room._http_get("https://example.invalid/x", 1), '{"ok": true}')
+            self.assertEqual(calls, [first, second, ("worked", second)])
+            calls.clear()
+            with mock.patch.object(urllib.request, "urlopen", site_down), self.assertRaises(urllib.error.URLError):
+                room._http_get("https://example.invalid/x", 1)
+            self.assertEqual(calls, [first])                      # not a certificate problem: no second try
 
 
 class SessionTests(unittest.IsolatedAsyncioTestCase):

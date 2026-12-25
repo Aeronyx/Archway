@@ -10,6 +10,7 @@ import asyncio
 import logging
 import os
 import pkgutil
+import sys
 import time
 import uuid
 from typing import Any, Optional
@@ -31,16 +32,21 @@ UI_FILES = {
     "/icon.svg": ("icon.svg", "image/svg+xml"),
 }
 ROOM_FRESH_SECONDS = 20.0
+ROOM_OK = (roomlib.OK, roomlib.OK_UNVERIFIED)
+SHORTCUT_ABOUT = "One window for your Archipelago multiworld"
 
 
 class Hub:
     def __init__(self, config: Config, profiles: Profiles, *, ap_dir: str, inside_archipelago: bool,
-                 cache_dir: str, shared_datapackage_dir: str = "", wake_seconds: float = 50.0) -> None:
+                 cache_dir: str, shared_datapackage_dir: str = "", wake_seconds: float = 50.0,
+                 restart_args: tuple = ()) -> None:
         self.config = config
         self.profiles = profiles
         self.ap_dir = ap_dir
         self.inside_archipelago = inside_archipelago
         self.wake_seconds = wake_seconds
+        self.poll_seconds = 2.5                       # how often a waking room is looked for
+        self.restart_args = tuple(restart_args)       # what a shortcut must pass to start Archway this same way
         self.stop = asyncio.Event()
 
         self.subscribers: set = set()
@@ -58,6 +64,8 @@ class Hub:
         self.adapter: Optional[bool] = None
         self._adapter_checked = 0.0
         self._tasks: set = set()
+        self._launching: dict[str, str] = {}          # game id -> what is happening right now
+        self._clients: Optional[list[str]] = None
 
     # ------------------------------------------------------------------ small helpers
     @staticmethod
@@ -111,12 +119,11 @@ class Hub:
         view: dict[str, Any] = {
             "id": game["id"], "slot": game["slot"], "profile": game.get("profile", ""),
             "name": profile["name"] if profile else game.get("profile", ""),
-            "about": profile["about"] if profile else "",
             "problems": self.launcher.problems(game, profile),
             "running": self.launcher.running(game["id"]),
+            "starting": self._launching.get(game["id"], ""),
             "settings": game.get("settings", {}),
             "settings_schema": profile.get("settings", {}) if profile else {},
-            "notes": profile.get("notes", []) if profile else [],
             "tracker": {"kind": "none"},
             "controller": {"value": "", "resolved": "", "options": []},
         }
@@ -149,6 +156,9 @@ class Hub:
                     "config_path": self.config.path, "archipelago_dir": self.ap_dir,
                     "platform": "windows" if system.IS_WINDOWS else "other",
                     "pages_open": len(self.subscribers),
+                    "can_browse": system.IS_WINDOWS or self.inside_archipelago,
+                    "can_shortcut": system.IS_WINDOWS,
+                    "clients": self.archipelago_clients(),
                     "profile_problems": self.profiles.problems},
             "room": self.room_view(),
             "devices": {"gamecube_adapter": self.adapter},
@@ -163,6 +173,51 @@ class Hub:
 
     def _publish_games(self) -> None:
         self.publish("games", {"games": [self.game_view(g) for g in self.config.games]})
+
+    def archipelago_clients(self) -> list[str]:
+        """The clients this Archipelago install lists in its launcher, for the generic profile's name box."""
+        if self._clients is None:
+            self._clients = []
+            if self.inside_archipelago:
+                try:
+                    from worlds.LauncherComponents import Type, components  # type: ignore
+                    names = {c.display_name for c in components if getattr(c, "type", None) == Type.CLIENT}
+                    self._clients = sorted(names, key=str.lower)
+                except Exception:
+                    pass
+        return self._clients
+
+    # ------------------------------------------------------------------ a shortcut to Archway
+    def shortcut_command(self) -> tuple[str, list[str], str]:
+        """(program, arguments, folder to start in) that starts Archway the way it is running now."""
+        extra = list(self.restart_args)
+        if self.inside_archipelago:
+            return self.launcher.ap_launcher, ["Archway", *(["--", *extra] if extra else [])], self.ap_dir
+        program = sys.executable
+        windowless = os.path.join(os.path.dirname(program), "pythonw.exe")
+        if system.IS_WINDOWS and os.path.isfile(windowless):
+            program = windowless                       # no console window behind the launcher
+        package_parent = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        return program, ["-m", "archway", *extra], package_parent
+
+    def make_shortcut(self, folder: str = "") -> str:
+        program, arguments, start_in = self.shortcut_command()
+        icon = ""
+        data = pkgutil.get_data(__package__, "data/icon.ico")
+        if data:                                       # a shortcut needs its icon as a real file
+            icon = os.path.join(os.path.dirname(self.config.path), "archway.ico")
+            try:
+                current = b""
+                if os.path.isfile(icon):
+                    with open(icon, "rb") as handle:
+                        current = handle.read()
+                if current != data:
+                    os.makedirs(os.path.dirname(icon), exist_ok=True)
+                    with open(icon, "wb") as handle:
+                        handle.write(data)
+            except OSError:
+                icon = ""
+        return system.create_shortcut("Archway", program, arguments, start_in, icon, SHORTCUT_ABOUT, folder)
 
     def _publish_room(self) -> None:
         self.publish("room", {"room": self.room_view()})
@@ -184,11 +239,8 @@ class Hub:
                 self.config.save()
             except OSError:
                 pass
-        if outcome == roomlib.OK:
-            detail = "The room is up"
-        else:
-            detail = "The room answers (could not confirm it is your multiworld)"
-        self._set_room(outcome, f"{note} {detail}".strip())
+        detail = "Up" if outcome == roomlib.OK else "Up (could not confirm it is your multiworld)"
+        self._set_room(outcome, note or detail)
 
     async def _adopt_address(self, address: str) -> None:
         """A new address is the truth from now on: save it and tell everything that keeps a copy."""
@@ -222,31 +274,44 @@ class Hub:
 
             result = await roomlib.probe(address) if address else roomlib.Probe(address="", why="no address saved")
             outcome = roomlib.verdict(result, expected)
-            if outcome in (roomlib.OK, roomlib.OK_UNVERIFIED):
+            if outcome in ROOM_OK:
                 self._room_ok(result, outcome)
                 return self.room_view()
 
+            host = (roomlib.split_address(address) or ("archipelago.gg", 0))[0]
             if find and urls:
-                host = (roomlib.split_address(address) or ("archipelago.gg", 0))[0]
                 found = await roomlib.find_room(urls, ap_host=host, expected_seed=expected, known_bad=address,
-                                                wake_seconds=self.wake_seconds, progress=self._room_progress)
+                                                wake_seconds=self.wake_seconds, poll_seconds=self.poll_seconds,
+                                                progress=self._room_progress)
                 if found:
                     await self._adopt_address(found.address)
-                    how = "It was asleep and is awake now." if found.woken else ""
-                    note = f"The room moved to {found.address}. {how}".strip() if address else how
+                    note = "Awake" if found.woken else ""
+                    if address and found.address != address:
+                        note = f"Moved to {found.address}"
                     self._room_ok(found.probe, roomlib.verdict(found.probe, expected), note)
+                    return self.room_view()
+            elif urls:
+                # Only looking: ask the site where the room is, but leave a sleeping room asleep.
+                found, status = await roomlib.locate(urls, ap_host=host, expected_seed=expected, known_bad=address)
+                if found:
+                    await self._adopt_address(found.address)
+                    note = f"Moved to {found.address}" if address else ""
+                    self._room_ok(found.probe, roomlib.verdict(found.probe, expected), note)
+                    return self.room_view()
+                if status.answered:
+                    self._set_room(roomlib.ASLEEP, "Asleep. Play wakes it.")
                     return self.room_view()
 
             if outcome == roomlib.OTHER_ROOM:
-                detail = f"{address} now answers with a different multiworld: your room has moved"
+                detail = f"{address} now belongs to a different multiworld"
             elif not address:
                 detail = "No room address yet"
             else:
                 detail = f"No answer at {address} ({result.why})"
             if urls and find:
-                detail += ". Looking it up through the room page did not work either"
+                detail += "; the room page did not help either"
             elif urls:
-                detail += ". The room may be asleep"
+                detail += "; the Archipelago site did not answer either"
             self._set_room(outcome, detail)
             return self.room_view()
 
@@ -256,15 +321,15 @@ class Hub:
         urls = roomlib.parse_room_url(text)
         if urls:
             async with self._room_lock:
-                self._set_room("finding", "Looking the room up through that link", busy=True)
-                host = (roomlib.split_address(room.get("address", "")) or ("archipelago.gg", 0))[0]
+                self._set_room("finding", "Looking the room up", busy=True)
+                host = (roomlib.split_address(room.get("address", "")) or (urls.host, 0))[0]
                 found = await roomlib.find_room(urls, ap_host=host, expected_seed="",
-                                                wake_seconds=self.wake_seconds, progress=self._room_progress)
+                                                wake_seconds=self.wake_seconds, poll_seconds=self.poll_seconds,
+                                                progress=self._room_progress)
                 if not found:
                     self._set_room(self.room["state"] if room.get("address") else roomlib.UNREACHABLE,
-                                   "Could not find a room through that link")
-                    raise HttpError(409, "Could not find a room through that link. The Archipelago site may be "
-                                         "down, or the room did not start. The link was not saved.", "room")
+                                   "No room found through that link")
+                    raise HttpError(409, "No room found through that link. It was not saved.", "room")
                 if room.get("url") != urls.page:
                     room["seed"] = ""                         # a different room page: learn its multiworld afresh
                 room["url"] = urls.page
@@ -276,12 +341,11 @@ class Hub:
         host = (roomlib.split_address(room.get("address", "")) or ("archipelago.gg", 0))[0]
         address = roomlib.parse_address_input(text, host)
         if not address:
-            raise HttpError(400, f'"{text}" is not a port, an address or a room page link. '
-                                 "Type just the digits of the port, for example 38281.", "input")
+            raise HttpError(400, "That is not a port, an address or a room link.", "input")
         async with self._room_lock:
             if force:
                 await self._adopt_address(address)
-                self._set_room("unknown", f"Saved {address} without testing it")
+                self._set_room("unknown", "Saved without testing")
                 return self.room_view()
             before = dict(self.room)                         # a mistyped address says nothing about the saved one
             self._set_room("checking", f"Testing {address}", busy=True)
@@ -291,9 +355,8 @@ class Hub:
                 self.room.update(before)
                 self._publish_room()
                 if outcome == roomlib.UNREACHABLE:
-                    raise HttpError(409, f"Couldn't reach {address} ({result.why}). Check the number; if it is "
-                                         "right, the room is asleep and wakes when someone opens its page.", "room")
-                raise HttpError(409, f"{address} answers, but with a different multiworld, not yours.", "room")
+                    raise HttpError(409, f"No answer at {address} ({result.why}).", "room")
+                raise HttpError(409, f"{address} belongs to a different multiworld.", "room")
             await self._adopt_address(address)
             self._room_ok(result, outcome)
             return self.room_view()
@@ -301,10 +364,10 @@ class Hub:
     async def ensure_room(self) -> None:
         """Before anything connects: make sure the saved address is the room, finding it if need be."""
         fresh = time.time() - self.room["checked_at"] < ROOM_FRESH_SECONDS
-        if fresh and self.room["state"] in (roomlib.OK, roomlib.OK_UNVERIFIED):
+        if fresh and self.room["state"] in ROOM_OK:
             return
         view = await self.room_check(find=True)
-        if view["state"] not in (roomlib.OK, roomlib.OK_UNVERIFIED):
+        if view["state"] not in ROOM_OK:
             raise HttpError(409, view["detail"] or "The room could not be reached", "room")
 
     async def refresh_devices(self, max_age: float = 0.0) -> None:
@@ -357,7 +420,7 @@ class Hub:
     async def feed_connect(self, first: str = "") -> dict:
         names = self._feed_slots(first)
         if not names:
-            raise HttpError(409, "Add a game first: the feed follows the room as one of your slots.", "setup")
+            raise HttpError(409, "Add a slot first.", "setup")
         await self.ensure_room()
         try:
             await self.feed.connect(self.config.room["address"], self.config.room.get("password", ""), names)
@@ -429,7 +492,7 @@ class Hub:
         async def room_players(_request: Request) -> Response:
             urls = roomlib.parse_room_url(self.config.room.get("url", ""))
             if not urls:
-                raise HttpError(409, "Save the link to the room's page first.", "setup")
+                raise HttpError(409, "Save the room link first.", "setup")
             status = await roomlib.site_status(urls)
             if not status.answered:
                 raise HttpError(409, "The Archipelago site did not answer.", "room")
@@ -442,7 +505,7 @@ class Hub:
             body = request.json()
             profile, slot = str(body.get("profile", "")), str(body.get("slot", "")).strip()
             if not self.profiles.get(profile) or not slot:
-                raise HttpError(400, "Pick a profile and give the slot name.", "input")
+                raise HttpError(400, "Give the slot name.", "input")
             game = self.config.add_game(profile, slot)
             self._save()
             self._publish_games()
@@ -472,24 +535,63 @@ class Hub:
             self._publish_games()
             return json_response(self.game_view(game))
 
-        async def game_play(request: Request) -> Response:
-            game, body = game_or_404(request), request.json()
-            dry_run, tracker_only = bool(body.get("dry_run")), bool(body.get("tracker_only"))
-            if not dry_run:
-                await asyncio.gather(self.ensure_room(), self.refresh_devices(max_age=20))
+        async def make_plan(game: dict, tracker_only: bool) -> Any:
             room = self.config.room
-            plan = await asyncio.to_thread(self.launcher.plan, game, room.get("address", ""),
+            return await asyncio.to_thread(self.launcher.plan, game, room.get("address", ""),
                                            room.get("password", ""), adapter_present=self.adapter,
                                            tracker_only=tracker_only)
-            if dry_run:
-                return json_response({"plan": plan.as_dict()})
-            if plan.problems:
-                raise HttpError(409, "; ".join(plan.problems), "problems")
+
+        async def game_play(request: Request) -> Response:
+            game, body = game_or_404(request), request.json()
+            tracker_only = bool(body.get("tracker_only"))
+            if body.get("dry_run"):
+                return json_response({"plan": (await make_plan(game, tracker_only)).as_dict()})
+            key = game["id"] + (":tracker" if tracker_only else "")
+            if key in self._launching:
+                raise HttpError(409, "That is already starting.", "busy")
+            if not tracker_only and self.launcher.running(game["id"]) and not body.get("again"):
+                raise HttpError(409, "That game is already running.", "running")
+
+            def tell(text: str) -> None:
+                self._launching[key] = text
+                if not tracker_only:
+                    self.publish("launch", {"game": game["id"], "text": text})
+
+            tell("checking the room")
             try:
-                await self.launcher.execute(plan)
-            except LaunchError as exc:
-                raise HttpError(409, str(exc), "launch") from exc
+                await asyncio.gather(self.ensure_room(), self.refresh_devices(max_age=20))
+                plan = await make_plan(game, tracker_only)
+                if plan.problems:
+                    raise HttpError(409, "; ".join(plan.problems), "problems")
+                try:
+                    await self.launcher.execute(plan, progress=tell)
+                except LaunchError as exc:
+                    raise HttpError(409, str(exc), "launch") from exc
+            finally:
+                del self._launching[key]
+                if not tracker_only:
+                    self.publish("launch", {"game": game["id"], "text": ""})
+                    self._publish_games()
             return json_response({"started": True, "plan": plan.as_dict()})
+
+        async def app_show(_request: Request) -> Response:
+            """A second start of Archway asks the running one how to show itself."""
+            self.last_subscriber_gone = time.monotonic()        # give the window it opens time to connect
+            return json_response({"app": "archway", "version": __version__, "pages_open": len(self.subscribers)})
+
+        async def app_shortcut(_request: Request) -> Response:
+            try:
+                path = await asyncio.to_thread(self.make_shortcut)
+            except OSError as exc:
+                raise HttpError(409, f"Could not make the shortcut: {exc}", "shortcut") from exc
+            return json_response({"path": path})
+
+        async def pick(request: Request) -> Response:
+            body = request.json()
+            path = await asyncio.to_thread(system.pick_path, str(body.get("kind", "file")),
+                                           str(body.get("title", ""))[:120], str(body.get("start", "")),
+                                           str(body.get("pattern", ""))[:120])
+            return json_response({"path": path or "", "supported": path is not None})
 
         async def feed_connect(request: Request) -> Response:
             return json_response(await self.feed_connect(str(request.json().get("slot", ""))))
@@ -506,7 +608,7 @@ class Hub:
             body = request.json()
             item = str(body.get("item", "")).strip()
             if not item:
-                raise HttpError(400, "Name the item you want a hint for.", "input")
+                raise HttpError(400, "Name the item.", "input")
             return json_response(await self.feed_say(str(body.get("slot", "")), f"!hint {item}"))
 
         async def item_names(request: Request) -> Response:
@@ -553,6 +655,9 @@ class Hub:
         server.add("POST", r"/api/games/([a-z0-9\-]+)/remove", game_remove)
         server.add("POST", r"/api/games/([a-z0-9\-]+)/options", game_options)
         server.add("POST", r"/api/games/([a-z0-9\-]+)/play", game_play)
+        server.add("POST", "/api/app/show", app_show)
+        server.add("POST", "/api/app/shortcut", app_shortcut)
+        server.add("POST", "/api/pick", pick)
         server.add("POST", "/api/feed/connect", feed_connect)
         server.add("POST", "/api/feed/disconnect", feed_disconnect)
         server.add("POST", "/api/feed/say", feed_say)

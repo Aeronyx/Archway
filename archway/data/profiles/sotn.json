@@ -2,26 +2,56 @@
   "schema": 1,
   "id": "sotn",
   "name": "Castlevania: Symphony of the Night",
-  "about": "Your disc image, patched by Archipelago and run in BizHawk with the BizHawk Client.",
-  "ap_games": ["Symphony of the Night"],
-  "settings": {
-    "patch": {"label": "Patch file", "hint": "the .apsotn file for your slot", "kind": "file", "required": true},
-    "tracker_exe": {"label": "PopTracker", "hint": "poptracker.exe of the copy that holds the SOTN pack", "kind": "file"}
-  },
-  "address": {"via": "patch", "file": "{patch}"},
-  "steps": [
-    {"start": "{ap_launcher}", "args": ["{patch:fs}"], "cwd": "{patch:dir}", "role": "game"}
+  "about": "Your disc image, patched by Archipelago and run in BizHawk with the BizHawk Client. The patch path is passed with forward slashes: this world's patcher looks for \"/\" to find its output folder.",
+  "ap_games": [
+    "Symphony of the Night"
   ],
-  "watch": {"image": "EmuHawk.exe", "appear_seconds": 180},
-  "tracker": {"kind": "poptracker", "pack": "sotn_ap_maptracker", "variant": "standard",
-              "window_title": "PopTracker - Symphony of the Night"},
-  "controllers": {
-    "pad": {"label": "Keyboard or Xbox pad"},
-    "gamecube": {"label": "GameCube adapter (Delfinovin)", "bridge": "delfinovin"}
+  "settings": {
+    "patch": {
+      "label": "Patch file",
+      "hint": "the .apsotn file for your slot",
+      "kind": "file",
+      "pattern": "*.apsotn",
+      "required": true
+    },
+    "tracker_exe": {
+      "label": "PopTracker",
+      "hint": "poptracker.exe of the copy that holds the SOTN pack",
+      "kind": "file",
+      "pattern": "*.exe"
+    }
   },
-  "notes": [
-    "Save at the in-game save rooms and never load a savestate in a multiworld.",
-    "\"No handler was found\" once during the PlayStation logo is normal. \"Running handler for Symphony of the Night\" must follow within seconds.",
-    "The patch path is passed with forward slashes: this world's patcher looks for \"/\" to find its output folder."
-  ]
+  "address": {
+    "via": "patch",
+    "file": "{patch}"
+  },
+  "steps": [
+    {
+      "start": "{ap_launcher}",
+      "args": [
+        "{patch:fs}"
+      ],
+      "cwd": "{patch:dir}",
+      "role": "game"
+    }
+  ],
+  "watch": {
+    "image": "EmuHawk.exe",
+    "appear_seconds": 180
+  },
+  "tracker": {
+    "kind": "poptracker",
+    "pack": "sotn_ap_maptracker",
+    "variant": "standard",
+    "window_title": "PopTracker - Symphony of the Night"
+  },
+  "controllers": {
+    "pad": {
+      "label": "Keyboard / Xbox pad"
+    },
+    "gamecube": {
+      "label": "GameCube adapter",
+      "bridge": "delfinovin"
+    }
+  }
 }

@@ -6,7 +6,7 @@ How the launcher in `archway/` is put together, what each part relies on, and ho
 
 A player in a multiworld juggles a room that moves and falls asleep, a client and a tracker per game, and a text client for hints. Archway puts that behind one window:
 
-- **Play**: one card per slot. Play checks the room, finds it again if it moved or fell asleep, opens the tracker if wanted, starts a controller bridge if chosen, and starts the game and its client with the address filled in.
+- **Play**: one row per slot. Play checks the room, finds it again if it moved or fell asleep, opens the tracker if wanted, starts a controller bridge if chosen, and starts the game and its client with the address filled in.
 - **Feed**: who sent what to whom, hints and chat, live, in the colours Archipelago's own clients use.
 - **Hints**: the hints for all of the player's slots in one table, and a box to ask for one, with the item names of that slot's game.
 - **Settings**: the room link, the player's slots, shared tools.
@@ -19,8 +19,21 @@ A player in a multiworld juggles a room that moves and falls asleep, a client an
 4. **The room link is the root.** From the room page link come the current port, the slots and their games, and a way to wake the room.
 5. **Never log in unasked.** Checking the room reads the server's public greeting and sends nothing. A slot is only logged in when the player connects the feed or sends a command, because the rest of the room sees that.
 6. **Standard library only.** No packages to install, and the same code runs inside Archipelago's bundled Python.
-7. **One window, nothing left behind.** Archway exits a few seconds after its window closes. It never closes a program it did not start.
+7. **One window, nothing left behind.** Archway exits a few seconds after its window closes, and its window closes if Archway exits. It never closes a program it did not start.
 8. **Familiar words and colours.** Slots, hints, `!commands`, and the item and player colours players already know.
+9. **A plain page.** See the next section; it is a rule, not a matter of taste left open.
+
+## The page: plain on purpose
+
+The first version of the page was a grid of bordered cards with a description, notes and several buttons each, explanatory sentences under every heading, tooltips and pop-up messages. The person it was built for rejected it as cluttered. What replaced it, and should be kept:
+
+- Lists and tables, not cards. One row per game: name, slot, the two daily choices, Play.
+- No text that explains a control. Labels only. A profile's `hint` appears as the placeholder of an empty box, nowhere else.
+- No tooltips.
+- Everything used rarely sits behind the row's "more" menu: tracker only, launch steps, set up, remove.
+- One status line at the bottom carries every message, progress and error alike.
+- The room is a dot and an address in the corner. Its states are single words: asleep, waking, no answer.
+- One accent colour. Player, item and location colours are Archipelago's and appear only where they carry that meaning.
 
 ## Two ways to run
 
@@ -29,45 +42,55 @@ A player in a multiworld juggles a room that moves and falls asleep, a client an
 | Inside Archipelago | `archway.apworld` in Archipelago's `custom_worlds`; start "Archway" from the Archipelago Launcher or `ArchipelagoLauncher.exe "Archway"` | Archipelago's own (3.13 in 0.6.8) |
 | On its own | `python -m archway` from a checkout | 3.10 or newer; tested on 3.12 |
 
-Inside Archipelago, `archway/__init__.py` appends a `Component` to `worlds.LauncherComponents.components`, the same hook Universal Tracker uses. Three things about Archipelago 0.6.8's loader matter here:
+Inside Archipelago, `archway/__init__.py` appends a `Component` to `worlds.LauncherComponents.components`, the same hook Universal Tracker uses, and registers its tile picture as `ap:worlds.archway/data/ui/icon.png`. Three things about Archipelago 0.6.8's loader matter here:
 
 - A packaged world must be a zip named in lower case with one folder of the same name inside, and its `archipelago.json` must carry `game`, `version` and `compatible_version`. `tools/build_apworld.py` builds exactly that.
 - In an installed (frozen) Archipelago, `custom_worlds` only loads `.apworld` files. A loose folder there fails with "No module named worlds.archway"; loose folders only load from `lib/worlds`.
-- Files inside the package are read with `pkgutil.get_data`, which works from inside the zip. That is why the page and the profiles live under `archway/data/`.
+- Files inside the package are read with `pkgutil.get_data`, which works from inside the zip. That is why the page, the profiles and the icons live under `archway/data/`. Do not replace the `.apworld` while Archway is running: the running copy reads the page from that file.
 
-Inside Archipelago, Archway uses a handful of its helpers when present: `Utils.local_path` and `Utils.user_path` (where Archipelago and the settings file are), `Utils.cache_path` (cache), `Utils.init_logging` (log file) and `Utils.persistent_store` (the clients' address bar). Everything else is its own code, so an Archipelago update is unlikely to break it.
+Inside Archipelago, Archway uses a handful of its helpers when present: `Utils.local_path` and `Utils.user_path` (where Archipelago and the settings file are), `Utils.cache_path` (cache), `Utils.init_logging` (log file), `Utils.persistent_store` (the clients' address bar), and the list of launcher components (offered as client names in the generic profile). Everything else is its own code, so an Archipelago update is unlikely to break it.
+
+Starting inside Archipelago takes about three seconds before Archway's own code runs, because Archipelago loads every installed world first.
 
 ## The parts
 
 | File | Job |
 |---|---|
 | `ws.py` | WebSocket client: `ws`/`wss`, text frames, per-message compression on receive, ping/pong, close |
+| `tls.py` | Where trusted certificate roots come from, with a fallback (see "Certificates") |
 | `room.py` | Probe an address without logging in; ask the web host for the port; wake a sleeping room; parse what a player may type |
 | `apclient.py` | A text-only Archipelago session: login, data package cache, messages with ids turned into names, received items, hint lists |
 | `feed.py` | The sessions behind the Feed and Hints pages; short-lived sessions for commands of other slots |
 | `profiles.py`, `data/profiles/*.json` | Game profiles |
 | `config.py` | The settings file |
 | `launch.py` | Profile + choices → launch plan → execution; patch-file and address-bar writing; watching for the game to end |
-| `system.py` | Everything asked of the operating system: processes, windows, the controller adapter, opening the app window |
+| `system.py` | Everything asked of the operating system: processes, windows, the controller adapter, the app window, file dialogs, shortcuts |
 | `httpd.py` | The local web server for the page |
 | `hub.py` | State, room logic, and every API route |
-| `app.py` | Command line, start-up, exit when the window is closed |
+| `app.py` | Command line, start-up, one copy at a time, exit when the window is closed |
 | `data/ui/` | The page: plain HTML, CSS and JavaScript, no build step |
 
 ## The page and the hub
 
-The page is static files plus two calls: `GET /api/state` for everything it shows, and `GET /api/events`, a server-sent event stream that pushes each change (`room`, `games`, `devices`, `feed`, `feed_entry`, `hints`, `items`, `toast`). Buttons are small JSON `POST`s. The page never says what to run; it names a game and the hub plans the launch from the profile.
+The page is static files plus two calls: `GET /api/state` for everything it shows, and `GET /api/events`, a server-sent event stream that pushes each change (`room`, `games`, `devices`, `launch`, `feed`, `feed_entry`, `hints`, `items`, `settings`). Buttons are small JSON `POST`s. The page never says what to run; it names a game and the hub plans the launch from the profile.
 
 The API can start programs, so `httpd.py` guards it against other web pages open on the same machine:
 
-- it listens on `127.0.0.1` only, on a port chosen at start;
+- it listens on `127.0.0.1` only;
 - the `Host` header must name that address;
 - every `/api/` call needs the token generated at start-up, which reaches the page in the address Archway opens and is then removed from the address bar;
 - calls that change something must be `application/json`.
 
-Text from other players (names, chat, item names) is only ever placed on the page as text.
+Text from other players (names, chat, item names) is only ever placed on the page as text. `fill()` and `h()` in `app.js` are the only ways the page builds content; the DOM's own `replaceChildren` and `append` turn `null` into the text "null".
 
-The window is the page opened with a Chromium browser's `--app` switch (Edge is always present on Windows), falling back to the default browser. Archway notices the page going away because the event stream's connection closes, and exits after `--idle-seconds`, unless a game it must tidy up after is still running.
+## The window
+
+The window is the page opened with a Chromium browser's `--app` switch (Edge is always present on Windows), falling back to the default browser.
+
+- **Size and position.** A browser that is already running ignores `--window-size`, and it does not remember where an app window was. So the page does: it saves the window's place in the browser's storage for its address and restores it on load, asking again for up to two seconds because a request made while the window is still appearing can be lost. Archway adds `app=1` to the address when it opens an app window; an ordinary tab is left alone.
+- **A fixed port.** The page's storage belongs to its address, so Archway asks for port 47823 first and takes any free one only if that is in use.
+- **One copy at a time.** The running copy notes its port and token in the cache folder, one note per settings file. A second start reads the note, asks the running copy whether a page is open, and either brings that window forward or opens a new window onto the running copy. This matters beyond tidiness: only the copy that started a game knows it is running and when to close the controller bridge.
+- **Closing.** The page notices Archway going away because the event stream stops, and closes its window. Archway notices the page going away the same way, and exits after `--idle-seconds`, unless a game it must tidy up after is still running.
 
 ## The room
 
@@ -77,11 +100,15 @@ The window is the page opened with a Chromium browser's `--app` switch (Edge is 
 2. If that fails and the room page link is known: ask `/api/room_status/<id>` for the port and test it; if the room is asleep, request the room page, which is what wakes it, and poll until it answers.
 3. If that fails too, the page asks the player for the port.
 
-When Archway opens it only probes. It looks the room up and wakes it when the player presses Play, connects the feed, or presses "Check / wake". A new address is saved, written into the patch files of the player's games, and followed by the feed.
+When Archway opens it only looks (`find=False`): it probes, and if nothing answers it asks the site where the room is without waking it. A room that moved is followed silently. A room the site knows but that does not answer is reported as **asleep**, which is the normal state between sessions and is not shown as a fault. Play, connecting the feed, and the room dialog's button do the full check, wake included. A new address is saved, written into the patch files of the player's games, and followed by the feed.
+
+### Certificates
+
+Certificate checking is never switched off, but where the trusted roots come from matters. Python on Windows trusts the system's "intermediate" store as well as its root store, and an expired certificate cached there shadows the valid one a server sends. On the machine this was built on, every connection to `archipelago.gg` failed that way ("certificate has expired") with Python's default settings, while browsers and Archipelago itself were fine. `tls.py` therefore offers sources in order: certifi's bundle when importable (Archipelago ships it), the system store as Python loads it, and on Windows the root store alone. A caller moves to the next source only when the certificate check itself fails, and the one that worked is tried first from then on. Both the site lookup and `wss` connections use it.
 
 ## The feed and hints
 
-One session logs in as the player's first slot with the `TextOnly` tag and `items_handling` 7, exactly as Archipelago's Text Client does. What that one connection gives:
+One session logs in as one of the player's slots with the `TextOnly` tag and `items_handling` 7, exactly as Archipelago's Text Client does. What that one connection gives:
 
 - every item message in the room, because the server broadcasts them to the whole team;
 - the list of items that slot has received, with sender and location;
@@ -94,7 +121,7 @@ Names need the data package. Each game's package is fetched once and cached by c
 
 ## Profiles
 
-A profile describes one game. `data/profiles/sm64ex.json` is a compact example:
+A profile describes one game. `data/profiles/sm64ex.json`, shortened:
 
 ```json
 {
@@ -102,9 +129,10 @@ A profile describes one game. `data/profiles/sm64ex.json` is a compact example:
   "name": "Super Mario 64",
   "ap_games": ["Super Mario 64"],
   "settings": {
-    "exe": {"label": "Game executable", "kind": "file", "required": true},
+    "exe": {"label": "Game executable", "hint": "sm64.us.f3dex2e.exe in the build folder",
+            "kind": "file", "pattern": "*.exe", "required": true},
     "runtime_path": {"label": "Runtime DLL folder", "kind": "folder"},
-    "tracker_exe": {"label": "PopTracker", "kind": "file"}
+    "tracker_exe": {"label": "PopTracker", "kind": "file", "pattern": "*.exe"}
   },
   "address": {"via": "args"},
   "steps": [
@@ -116,8 +144,8 @@ A profile describes one game. `data/profiles/sm64ex.json` is a compact example:
   "tracker": {"kind": "poptracker", "pack": "pharware-sm64-pack", "variant": "standard",
               "window_title": "PopTracker - Super Mario 64"},
   "controllers": {
-    "pad": {"label": "Keyboard or Xbox pad"},
-    "gamecube": {"label": "GameCube adapter (Delfinovin)", "bridge": "delfinovin",
+    "pad": {"label": "Keyboard / Xbox pad"},
+    "gamecube": {"label": "GameCube adapter", "bridge": "delfinovin",
                  "args": ["--configfile", "sm64config_gc.txt"]}
   }
 }
@@ -125,13 +153,14 @@ A profile describes one game. `data/profiles/sm64ex.json` is a compact example:
 
 | Key | Meaning |
 |---|---|
+| `about` | One line for whoever reads the profile. Not shown on the page |
 | `ap_games` | Archipelago game names this profile fits. Empty for the generic profiles |
-| `settings` | What the player must supply; shown as the card's setup form |
+| `settings` | What the player must supply, shown in the game's set-up dialog. Each has a `label` and a `kind` (`file`, `folder`, `text`), and may have `required`, `hint` (the empty box's placeholder), `pattern` (file names the Browse dialog offers) and `suggest` (`"clients"`: offer the installed Archipelago clients) |
 | `address.via` | `args`: the address is in a step's arguments. `patch`: written into the `server` field of the patch file named by `file`. `prefill`: written to the address bar of Archipelago's clients |
 | `steps` | `{"start": exe, "args", "cwd", "path_prepend"}` or `{"open": link}`. `"optional": true` skips a step whose program is not set |
 | `watch` | How to tell the game ended: `{"step": n}` waits for that step's process; `{"image": "EmuHawk.exe"}` waits for a program of that name to appear and go |
-| `tracker` | `poptracker` with pack id and variant, or `builtin` with a label |
-| `controllers` | Named ways to play. One may ask for the controller bridge and add arguments to the game step |
+| `tracker` | `poptracker` with pack id and variant, or `builtin` |
+| `controllers` | Named ways to play. One may ask for the controller bridge and add arguments to the game step. With more than one, the row offers "Auto", which picks the bridged one when the adapter is plugged in |
 
 Text may use `{slot} {address} {host} {port} {password} {ap_dir} {ap_launcher}` and any setting by name, with `:dir`, `:fs` (forward slashes) or `:stem` after the name.
 
@@ -139,15 +168,17 @@ Built in: `sm64ex`, `sotn`, `tboir`, and two generic ones, `ap_patch` (any game 
 
 ## Launching
 
-`Launcher.plan` turns a game entry into an ordered list of actions and starts nothing; the page shows it under "What will start?". `Launcher.execute` carries it out in this order: tracker, controller bridge (then a five-second pause so the virtual pad exists before the game looks for controllers), patch file or address bar, then the steps.
+`Launcher.plan` turns a game entry into an ordered list of actions and starts nothing; "Launch steps" in a row's menu shows it. `Launcher.execute` carries it out in this order: tracker, controller bridge (then a five-second pause so the virtual pad exists before the game looks for controllers), patch file or address bar, then the steps. Each action is announced on the status line.
 
 Problems stop a launch (a required path missing). Warnings do not (tracker switched on but not found).
 
-A session lasts until the profile's `watch` says the game is gone. The controller bridge is closed then, but only if Archway started it and no other running game still uses it.
+A session lasts until the profile's `watch` says the game is gone. While it lasts the row says "Running" and Play is off; "Start again" in the menu overrides that. The controller bridge is closed when the session ends, but only if Archway started it and no other running game still uses it.
 
 ## Settings file
 
 `archway.json`; see [examples/archway.example.json](../examples/archway.example.json). Inside Archipelago it defaults to Archipelago's folder, on its own to `~/.archway/`, and `--config` or `ARCHWAY_CONFIG` overrides both. It holds the room (page link, address, password, seed), the games (profile, slot, tracker on/off, controller, the profile's settings) and shared tools.
+
+The desktop shortcut made from Settings (or by `--make-shortcut`) starts Archway the way it is running, `--config` included, and writes its icon next to the settings file as `archway.ico`.
 
 ## Testing
 
@@ -155,31 +186,44 @@ A session lasts until the profile's `watch` says the game is gone. The controlle
 python -m unittest discover -s tests -t .
 ```
 
-39 tests, no network and no real programs: a fake WebSocket and Archipelago server (`tests/fakes.py`), the stand-in web host (`tools/mock_site.py`), and stand-in processes.
+47 tests, no network and no real programs: a fake WebSocket and Archipelago server (`tests/fakes.py`), the stand-in web host (`tools/mock_site.py`), and stand-in processes.
 
 | What | Tested how |
 |---|---|
 | WebSocket client, compression, fragments, ping, close | Unit tests against the fake server; a real Archipelago 0.6.8 server |
 | Room probe, moved port, sleeping room, stranger on the port, site down | Unit tests with the stand-in web host. The same logic ran against the real site in the scripts |
+| Asleep reported without waking; a moved room followed without waking | Unit tests; the real site from the installed copy (a sleeping room reported as asleep, nothing woken) |
+| Certificate fallback | Unit test of the order; real: `archipelago.gg` on a machine whose store held the expired certificate, from plain Python, where the third source was the one that worked. Inside Archipelago the first source, certifi, worked |
 | Login, names across games, received items, hints, chat, refusals | Unit tests; a real local 0.6.8 server with three slots in two games |
 | Hint request over an open and a short-lived session | Real local server |
-| Launch plans for SM64, SOTN and Isaac | Unit tests; compared by hand with the commands of the working scripts |
+| Launch plans for SM64, SOTN and Isaac | Unit tests; the installed copy's plans compared with the commands of the working scripts |
+| Play through the page's own route: progress, "already running", "start again" | Unit test; real, with a harmless stand-in program, from button to "Running" and back |
 | Bridge started, shared, closed; someone else's bridge left alone | Unit tests with stand-in processes |
-| Running inside Archipelago 0.6.8 as an `.apworld` | Real: started by name, page served from the zip, a client launched with its address bar filled, feed connected |
-| App window, exit after the window closes | Real, with Edge |
+| Running inside Archipelago 0.6.8 as an `.apworld` | Real, in the install it is used in: started by name, page served from the zip |
+| Desktop shortcut, start to window in about five seconds | Real |
+| Started from the Archipelago Launcher's window | Real: the entry shows with its icon, Open starts Archway in a process of its own, and the launcher's process stays until Archway exits |
+| One copy at a time | Unit test; real: a second start brought the window forward and started nothing |
+| Window closes when Archway exits | Real |
+| Archway exits after its window is closed | Real, in a throwaway Edge profile: 5.3 s with `--idle-seconds 5` |
+| Window size and position kept between runs, without creeping | Real, measured over three runs through Edge's debugging port in a throwaway profile; real shortcut, two runs |
+| File and folder dialogs: in front, cancel, a path with non-ASCII characters | Real, driven with window messages |
+| First run: room link, slots listed with profiles matched, set-up dialog | Real page against the stand-in web host |
 | Page server access rules | Unit tests |
 
-Not yet tested: launching SM64, SOTN or Isaac for real through Archway (their plans are checked, not run); starting Archway from the Archipelago Launcher's window rather than by name; waking a really sleeping room through Archway; anything on Linux or macOS.
+Not yet tested:
+
+- Pressing Play on SM64, SOTN or Isaac inside Archway. Their plans are checked, not run, because that logs the slot in to a live room.
+- Waking a really sleeping room through Archway. The stand-in web host covers the logic; the scripts did it on the real site.
+- Anything on Linux or macOS. `system.py` has fallbacks there that have never run.
 
 `tools/try_session.py` follows a room from the command line and is handy against a local server.
 
 ## Next steps worth taking
 
-- **Setup without typing paths.** A browser page cannot hand over a file path. Inside Archipelago, `Utils.open_filename` could provide a native file dialog behind a "Browse" button.
 - **Fetch the patch file.** `room_status` lists a download per slot, and the web host writes the current address into the file as it serves it.
 - **Files a profile needs in place.** The SM64 GameCube layout needs a config file in the game's settings folder; a profile could carry it and write it when missing.
 - **Hint priorities.** `UpdateHint` lets the receiving slot mark a hint as priority, avoid or not needed.
-- **Tell the player.** A toast when one of their slots receives a progression item or a hint is answered.
+- **A quieter probe.** `probe()` opens a bare TCP connection before the WebSocket one; the server logs the first as a rejected request. One WebSocket attempt would do.
 - **More than one room**, and a room picker.
 - **`archipelago://` links** as a launch method for clients that support them.
-- **Linux and macOS**: `system.py` has plain fallbacks that have never run.
+- **Linux and macOS.**

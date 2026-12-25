@@ -27,6 +27,14 @@ _VAR = re.compile(r"\{([a-z_][a-z0-9_]*)(?::(dir|fs|stem))?\}")
 BRIDGE_SETTLE_SECONDS = 5.0       # a virtual pad needs a moment before a game looks for controllers
 APPEAR_POLL_SECONDS = 3.0         # how often to look for a game that is still starting
 GONE_POLL_SECONDS = 5.0           # how often to check that a running game is still there
+PROGRESS_TEXT = {                 # what the status line says while each kind of action runs
+    "tracker": "opening the tracker",
+    "bridge": "starting the controller bridge",
+    "patch": "updating the patch file",
+    "prefill": "filling in the client's address",
+    "open": "starting the game",
+    "start": "starting the game",
+}
 
 
 class LaunchError(Exception):
@@ -334,7 +342,8 @@ class Launcher:
         return plan
 
     # ------------------------------------------------------------------ carrying a plan out
-    async def execute(self, plan: Plan) -> Session:
+    async def execute(self, plan: Plan, progress: Optional[Callable[[str], None]] = None) -> Session:
+        """Carry a plan out. progress, if given, is told what is happening, one short line at a time."""
         if plan.problems:
             raise LaunchError("; ".join(plan.problems))
         session = Session(game_id=plan.game_id)
@@ -342,6 +351,9 @@ class Launcher:
         for action in plan.actions:
             if action.skip:
                 continue
+            if progress:
+                progress("starting the client" if action.kind == "start" and action.role != "game"
+                         else PROGRESS_TEXT.get(action.kind, action.kind))
             try:
                 if action.kind == "tracker":
                     system.start(action.exe, action.args, action.cwd)
@@ -395,7 +407,8 @@ class Launcher:
                 session.note = "started"          # nothing to watch: the session is over as far as Archway can tell
         finally:
             session.running = False
-            self.sessions.pop(session.game_id, None)
+            if self.sessions.get(session.game_id) is session:     # not a newer start of the same game
+                del self.sessions[session.game_id]
             self._release_bridge()
             self._changed()
 

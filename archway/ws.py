@@ -19,6 +19,8 @@ import zlib
 from typing import Optional, Union
 from urllib.parse import urlsplit
 
+from . import tls
+
 _GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 _OP_CONT, _OP_TEXT, _OP_BINARY, _OP_CLOSE, _OP_PING, _OP_PONG = 0x0, 0x1, 0x2, 0x8, 0x9, 0xA
 
@@ -32,15 +34,6 @@ class ConnectionClosed(WebSocketError):
         super().__init__(f"connection closed ({code}{': ' + reason if reason else ''})")
         self.code = code
         self.reason = reason
-
-
-def default_ssl_context() -> ssl.SSLContext:
-    """Certificate checking on. Uses certifi when present (Archipelago bundles it)."""
-    try:
-        import certifi  # type: ignore
-        return ssl.create_default_context(cafile=certifi.where())
-    except Exception:
-        return ssl.create_default_context()
 
 
 def _mask(data: bytes, key: bytes) -> bytes:
@@ -75,11 +68,11 @@ class WebSocket:
         path = parts.path or "/"
         if parts.query:
             path += "?" + parts.query
-        ctx = None
+        candidates: list = [None]
         if parts.scheme == "wss":
-            ctx = ssl_context or default_ssl_context()
+            candidates = [ssl_context] if ssl_context else tls.contexts()
 
-        async def _open() -> "WebSocket":
+        async def _open(ctx: Optional[ssl.SSLContext]) -> "WebSocket":
             reader, writer = await asyncio.open_connection(
                 host, port, ssl=ctx, server_hostname=host if ctx else None)
             try:
@@ -116,12 +109,22 @@ class WebSocket:
                 writer.close()
                 raise
 
-        try:
-            return await asyncio.wait_for(_open(), timeout)
-        except asyncio.IncompleteReadError as exc:
-            raise WebSocketError("server closed the connection during the handshake") from exc
-        except asyncio.LimitOverrunError as exc:
-            raise WebSocketError("handshake reply too large") from exc
+        refused: Optional[ssl.SSLCertVerificationError] = None
+        for ctx in candidates:
+            try:
+                connection = await asyncio.wait_for(_open(ctx), timeout)
+            except ssl.SSLCertVerificationError as exc:
+                refused = exc                          # try the next source of trusted roots (see tls.py)
+                continue
+            except asyncio.IncompleteReadError as exc:
+                raise WebSocketError("server closed the connection during the handshake") from exc
+            except asyncio.LimitOverrunError as exc:
+                raise WebSocketError("handshake reply too large") from exc
+            if ctx is not None:
+                tls.worked(ctx)
+            return connection
+        assert refused is not None
+        raise refused
 
     # ------------------------------------------------------------------ receive
     async def _read_frame(self) -> tuple[bool, bool, int, bytes]:

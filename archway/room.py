@@ -23,6 +23,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Optional
 
+from . import tls
 from .ws import WebSocket, WebSocketError
 
 USER_AGENT = "Archway (Archipelago launcher)"
@@ -31,6 +32,7 @@ OK = "ok"                        # port answers and the seed matches
 OK_UNVERIFIED = "ok-unverified"  # port answers, greeting could not be read: never blocks a launch
 OTHER_ROOM = "other-room"        # port answers with a different multiworld
 UNREACHABLE = "unreachable"      # refused, timed out, name not found
+ASLEEP = "asleep"                # nothing answers, but the web host knows the room: it wakes on request
 
 
 # --------------------------------------------------------------------------- addresses
@@ -156,8 +158,23 @@ def verdict(result: Probe, expected_seed: str = "") -> str:
 # --------------------------------------------------------------------------- the web host
 def _http_get(url: str, timeout: float) -> str:
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json, text/html"})
-    with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - scheme checked by parse_room_url
-        return response.read(4 * 1024 * 1024).decode("utf-8", "replace")
+    if not url.lower().startswith("https:"):
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - scheme checked by parse_room_url
+            return response.read(4 * 1024 * 1024).decode("utf-8", "replace")
+    refused: Optional[urllib.error.URLError] = None
+    for context in tls.contexts():
+        try:
+            with urllib.request.urlopen(request, timeout=timeout, context=context) as response:  # noqa: S310
+                text = response.read(4 * 1024 * 1024).decode("utf-8", "replace")
+        except urllib.error.URLError as exc:
+            if not isinstance(exc.reason, ssl.SSLCertVerificationError):
+                raise
+            refused = exc                                  # try the next source of trusted roots (see tls.py)
+            continue
+        tls.worked(context)
+        return text
+    assert refused is not None
+    raise refused
 
 
 @dataclass
@@ -207,10 +224,27 @@ class Found:
 Progress = Callable[[str, str], Optional[Awaitable[None]]]
 
 
+async def locate(urls: RoomUrls, *, ap_host: str, expected_seed: str = "",
+                 known_bad: str = "") -> tuple[Optional[Found], SiteStatus]:
+    """Ask the web host where the room is and test that port. This never wakes a sleeping room.
+
+    Returns (the room if it answers, what the site said). known_bad is an address
+    that has just failed and need not be tried again."""
+    host = ap_host if urls.local else urls.host
+    status = await site_status(urls)
+    if status.port:
+        address = f"{host}:{status.port}"
+        if address != known_bad:
+            result = await probe(address)
+            if verdict(result, expected_seed) in (OK, OK_UNVERIFIED):
+                return Found(address, result, woken=False), status
+    return None, status
+
+
 async def find_room(urls: RoomUrls, *, ap_host: str, expected_seed: str = "", known_bad: str = "",
                     wake_seconds: float = 50.0, poll_seconds: float = 2.5,
                     progress: Optional[Progress] = None) -> Optional[Found]:
-    """Find the room's current address through its page. None if it cannot be found.
+    """Find the room's current address through its page, waking it if need be. None if it cannot be found.
 
     known_bad is an address that has just failed and need not be tried again."""
     async def tell(stage: str, text: str) -> None:
@@ -221,24 +255,20 @@ async def find_room(urls: RoomUrls, *, ap_host: str, expected_seed: str = "", kn
 
     host = ap_host if urls.local else urls.host
 
-    await tell("lookup", "Looking up the room's current port on the Archipelago site")
-    status = await site_status(urls)
-    if status.port:
-        address = f"{host}:{status.port}"
-        if address != known_bad:
-            result = await probe(address)
-            if verdict(result, expected_seed) in (OK, OK_UNVERIFIED):
-                return Found(address, result, woken=False)
+    await tell("lookup", "Looking up the port")
+    found, status = await locate(urls, ap_host=ap_host, expected_seed=expected_seed, known_bad=known_bad)
+    if found:
+        return found
 
     if status.answered:
-        await tell("waking", "The room is not answering - it is probably asleep. Opening its page to wake it up")
+        await tell("waking", "Waking the room")
     else:
-        await tell("lookup", "The Archipelago site did not answer - trying once more")
+        await tell("lookup", "The Archipelago site did not answer; trying once more")
     woke = await wake(urls)
     if not woke and not status.answered:
         return None                                 # the site itself is not reachable
     if not status.answered:
-        await tell("waking", "Opening the room's page to wake it up")
+        await tell("waking", "Waking the room")
 
     deadline = time.monotonic() + wake_seconds
     while time.monotonic() < deadline:

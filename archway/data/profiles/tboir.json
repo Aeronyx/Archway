@@ -2,21 +2,38 @@
   "schema": 1,
   "id": "tboir",
   "name": "The Binding of Isaac: Repentance",
-  "about": "Steam game plus the Isaac Client that the world adds to Archipelago.",
-  "ap_games": ["The Binding of Isaac Repentance"],
-  "settings": {},
-  "address": {"via": "prefill"},
-  "steps": [
-    {"open": "steam://rungameid/250900", "role": "game"},
-    {"start": "{ap_launcher}", "args": ["Isaac Client"], "cwd": "{ap_dir}"}
+  "about": "Steam game plus the Isaac Client that the world adds to Archipelago. No GameCube bridge: through Delfinovin the pad's A button arrives as \"back\", which quits the game from its title screen.",
+  "ap_games": [
+    "The Binding of Isaac Repentance"
   ],
-  "watch": {"image": "isaac-ng.exe", "appear_seconds": 160},
-  "tracker": {"kind": "builtin", "label": "Built into the Isaac Client"},
-  "controllers": {
-    "pad": {"label": "Keyboard or Xbox pad"}
+  "settings": {},
+  "address": {
+    "via": "prefill"
   },
-  "notes": [
-    "Start a run on your save file, press Connect in the Isaac Client, then answer its save-file question.",
-    "A GameCube pad through Delfinovin sends \"back\" for its A button, and \"back\" on the title screen quits the game."
-  ]
+  "steps": [
+    {
+      "open": "steam://rungameid/250900",
+      "role": "game"
+    },
+    {
+      "start": "{ap_launcher}",
+      "args": [
+        "Isaac Client"
+      ],
+      "cwd": "{ap_dir}"
+    }
+  ],
+  "watch": {
+    "image": "isaac-ng.exe",
+    "appear_seconds": 160
+  },
+  "tracker": {
+    "kind": "builtin",
+    "label": "Built into the Isaac Client"
+  },
+  "controllers": {
+    "pad": {
+      "label": "Keyboard / Xbox pad"
+    }
+  }
 }

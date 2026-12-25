@@ -8,7 +8,7 @@ The package runs in two ways:
 
 It uses the Python standard library only.
 """
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 
 def run(*args: str) -> None:
@@ -18,16 +18,22 @@ def run(*args: str) -> None:
 
 
 try:  # inside Archipelago: offer Archway in the launcher
-    from worlds.LauncherComponents import Component, Type, components, launch as _launch_in_archipelago
+    from worlds import LauncherComponents as _launcher
 except Exception:  # on its own, or an Archipelago whose launcher API differs: nothing to register
     pass
 else:
     def _launch_component(*args: str) -> None:
-        _launch_in_archipelago(run, name="Archway", args=args)
+        _launcher.launch(run, name="Archway", args=args)
 
-    _description = "One window for your multiworld: room, games, trackers, hints."
+    _options = {"func": _launch_component, "component_type": _launcher.Type.TOOL,
+                "description": "Start your games, follow the room, ask for hints."}
+    try:  # the tile's picture, read from inside the package
+        _launcher.icon_paths["archway"] = f"ap:{__name__}/data/ui/icon.png"
+        _options["icon"] = "archway"
+    except Exception:
+        pass
     try:
-        components.append(Component("Archway", func=_launch_component, component_type=Type.TOOL,
-                                    description=_description))
-    except TypeError:  # older launchers have no description
-        components.append(Component("Archway", func=_launch_component, component_type=Type.TOOL))
+        _launcher.components.append(_launcher.Component("Archway", **_options))
+    except TypeError:  # older launchers know neither description nor icon
+        _launcher.components.append(_launcher.Component("Archway", func=_launch_component,
+                                                        component_type=_launcher.Type.TOOL))

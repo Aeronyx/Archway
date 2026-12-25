@@ -4,9 +4,12 @@ A profile is a JSON file. The built-in ones live in archway/data/profiles/; a fo
 of the player's own profiles can be added next to the settings file. Adding
 support for a game should mean writing a profile, not code.
 
-    id, name, about      identification and one line for the game card
+    id, name, about      identification; "about" is one line for whoever reads the profile
     ap_games             Archipelago game names this profile fits (used when adding a slot)
-    settings             the paths or values the profile needs from the player
+    settings             the paths or values the profile needs from the player; each has a label, a
+                         kind (file, folder or text), and may have: required, hint (shown as the
+                         empty box's placeholder), pattern (file names the Browse dialog offers,
+                         e.g. "*.exe"), suggest ("clients": offer the installed Archipelago clients)
     address              how the room address reaches the game:
                            {"via": "args"}                    through the command line of a step
                            {"via": "patch", "file": "{patch}"} the "server" field inside the patch file
@@ -17,7 +20,6 @@ support for a game should mean writing a profile, not code.
     tracker              {"kind": "poptracker", "pack": uid, "variant": name, "window_title": prefix}
                          or {"kind": "builtin", "label": "..."}
     controllers          named ways to play; one may ask for a controller bridge and add arguments
-    notes                short reminders shown on the game card
 
 Text in steps may use {slot} {address} {host} {port} {password} {ap_dir}
 {ap_launcher} and any setting by name, with :dir (containing folder),
@@ -51,7 +53,6 @@ def _check(profile: dict, origin: str) -> dict:
     profile.setdefault("settings", {})
     profile.setdefault("address", {"via": "prefill"})
     profile.setdefault("controllers", {"pad": {"label": "Keyboard or controller"}})
-    profile.setdefault("notes", [])
     if profile["address"].get("via") not in ("args", "patch", "prefill"):
         raise ProfileError(f'{origin}: unknown address method "{profile["address"].get("via")}"')
     return profile

@@ -24,8 +24,9 @@ import json
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-LIVE_PORT = 38281           # set from the command line below; the tests set both directly
+LIVE_PORT = 38281           # set from the command line below; the tests set these directly
 DEAD_PORT = 38282
+PLAYERS = []                # [[slot name, game], ...] as the real site lists a room's slots
 state = {}
 
 
@@ -56,7 +57,7 @@ class Handler(BaseHTTPRequestHandler):
                 port = DEAD_PORT
             # same keys as the real /api/room_status/<room id>
             body = json.dumps({"downloads": [], "last_activity": "Thu, 01 Jan 2026 00:00:00 GMT",
-                               "last_port": port, "players": [], "timeout": 7200, "tracker": "x"}).encode()
+                               "last_port": port, "players": PLAYERS, "timeout": 7200, "tracker": "x"}).encode()
             ctype = "application/json"
         else:
             self.send_response(404)

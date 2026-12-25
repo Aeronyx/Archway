@@ -3,33 +3,75 @@
   "id": "sm64ex",
   "name": "Super Mario 64",
   "about": "PC port (sm64ex), Archipelago build. The client is built into the game.",
-  "ap_games": ["Super Mario 64"],
+  "ap_games": [
+    "Super Mario 64"
+  ],
   "settings": {
-    "exe": {"label": "Game executable", "hint": "sm64.us.f3dex2e.exe in the build folder", "kind": "file", "required": true},
-    "runtime_path": {"label": "Runtime DLL folder", "hint": "mingw64\\bin of the toolchain that built the game", "kind": "folder"},
-    "tracker_exe": {"label": "PopTracker", "hint": "poptracker.exe of the copy that holds the SM64 pack", "kind": "file"}
+    "exe": {
+      "label": "Game executable",
+      "hint": "sm64.us.f3dex2e.exe in the build folder",
+      "kind": "file",
+      "pattern": "*.exe",
+      "required": true
+    },
+    "runtime_path": {
+      "label": "Runtime DLL folder",
+      "hint": "mingw64\\bin of the toolchain that built the game",
+      "kind": "folder"
+    },
+    "tracker_exe": {
+      "label": "PopTracker",
+      "hint": "poptracker.exe of the copy that holds the SM64 pack",
+      "kind": "file",
+      "pattern": "*.exe"
+    }
   },
-  "address": {"via": "args"},
+  "address": {
+    "via": "args"
+  },
   "steps": [
     {
       "start": "{exe}",
       "cwd": "{exe:dir}",
-      "path_prepend": ["{runtime_path}"],
+      "path_prepend": [
+        "{runtime_path}"
+      ],
       "role": "game",
-      "args": ["--sm64ap_name", "{slot}", "--sm64ap_ip", "{address}",
-               {"if": "password", "args": ["--sm64ap_passwd", "{password}"]}]
+      "args": [
+        "--sm64ap_name",
+        "{slot}",
+        "--sm64ap_ip",
+        "{address}",
+        {
+          "if": "password",
+          "args": [
+            "--sm64ap_passwd",
+            "{password}"
+          ]
+        }
+      ]
     }
   ],
-  "watch": {"step": 0},
-  "tracker": {"kind": "poptracker", "pack": "pharware-sm64-pack", "variant": "standard",
-              "window_title": "PopTracker - Super Mario 64"},
-  "controllers": {
-    "pad": {"label": "Keyboard or Xbox pad"},
-    "gamecube": {"label": "GameCube adapter (Delfinovin)", "bridge": "delfinovin",
-                 "args": ["--configfile", "sm64config_gc.txt"]}
+  "watch": {
+    "step": 0
   },
-  "notes": [
-    "Progress is kept on the server: an empty-looking file select after a restart is normal.",
-    "The game has no text input; ask for hints from the Hints page."
-  ]
+  "tracker": {
+    "kind": "poptracker",
+    "pack": "pharware-sm64-pack",
+    "variant": "standard",
+    "window_title": "PopTracker - Super Mario 64"
+  },
+  "controllers": {
+    "pad": {
+      "label": "Keyboard / Xbox pad"
+    },
+    "gamecube": {
+      "label": "GameCube adapter",
+      "bridge": "delfinovin",
+      "args": [
+        "--configfile",
+        "sm64config_gc.txt"
+      ]
+    }
+  }
 }

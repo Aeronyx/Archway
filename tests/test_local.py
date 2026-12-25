@@ -9,12 +9,15 @@ import tempfile
 import threading
 import unittest
 import zipfile
+from http.server import HTTPServer
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tools"))
 
-from archway import launch, system                                        # noqa: E402
+import mock_site                                                          # noqa: E402
+from archway import app as app_module, launch, system                     # noqa: E402
 from archway.config import Config, ConfigError                            # noqa: E402
 from archway.httpd import EventStream, HttpServer, json_response          # noqa: E402
 from archway.hub import Hub                                               # noqa: E402
@@ -387,7 +390,131 @@ class PageServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await http(self.port, "POST", "/api/echo", {**good, "Content-Type": "application/json"}, b"{oops"))[0], 400)
 
 
+async def post(port: int, path: str, body: dict) -> tuple[int, dict]:
+    status, payload = await http(port, "POST", path, {"Host": f"127.0.0.1:{port}", "X-Archway-Token": "tok",
+                                                      "Content-Type": "application/json"}, json.dumps(body).encode())
+    return status, json.loads(payload)
+
+
+class PlayTests(HubSandbox, unittest.IsolatedAsyncioTestCase):
+    """Pressing Play, through the same route the page uses."""
+
+    async def test_progress_is_told_and_a_running_game_is_not_started_twice(self) -> None:
+        started: list = []
+
+        def start(exe, args=(), cwd="", path_prepend=()):
+            started.append((os.path.basename(exe), FakeProcess()))
+            return started[-1][1]
+
+        async with FakeApServer() as room:
+            self.config_.room["address"] = f"127.0.0.1:{room.port}"
+            hub = Hub(self.config_, self.profiles, ap_dir=self.ap_dir, inside_archipelago=False,
+                      cache_dir=os.path.join(self.dir, "cache"))
+            told: list = []
+            hub.publish = lambda kind, data=None: told.append((kind, data or {}))   # type: ignore[method-assign]
+            server = HttpServer("tok")
+            hub.register(server)
+            port = await server.start()
+            with mock.patch.multiple(system, start=start, gamecube_adapter_present=lambda: False):
+                status, body = await post(port, "/api/games/sm64/play", {"dry_run": True})
+                self.assertEqual((status, [a["kind"] for a in body["plan"]["actions"]], started), (200, ["tracker", "start"], []))
+
+                status, body = await post(port, "/api/games/sm64/play", {})
+                self.assertEqual((status, body["started"]), (200, True))
+                self.assertEqual([name for name, _p in started], ["poptracker.exe", "sm64.us.f3dex2e.exe"])
+                self.assertEqual([data["text"] for kind, data in told if kind == "launch"],
+                                 ["checking the room", "opening the tracker", "starting the game", ""])
+                self.assertEqual(room.received, [])                              # the room was looked at, not logged in to
+                self.assertTrue(hub.snapshot()["games"][0]["running"])
+
+                status, body = await post(port, "/api/games/sm64/play", {})
+                self.assertEqual((status, body["code"]), (409, "running"))
+                self.assertEqual(len(started), 2)
+                status, _body = await post(port, "/api/games/sm64/play", {"again": True})
+                self.assertEqual((status, len(started)), (200, 4))
+
+                started[1][1].done.set()                                         # the first copy exits
+                await asyncio.sleep(0.2)
+                self.assertTrue(hub.launcher.running("sm64"))                    # the second is still the running one
+                started[3][1].done.set()
+                await asyncio.sleep(0.2)
+                self.assertFalse(hub.launcher.running("sm64"))
+            await hub.shutdown()
+            await server.stop()
+
+    async def test_browse_and_a_second_start_are_served(self) -> None:
+        hub = Hub(self.config_, self.profiles, ap_dir=self.ap_dir, inside_archipelago=False,
+                  cache_dir=os.path.join(self.dir, "cache"))
+        server = HttpServer("tok")
+        hub.register(server)
+        port = await server.start()
+        asked: list = []
+
+        def pick_path(kind, title, start, pattern):
+            asked.append((kind, title, start, pattern))
+            return self.exe if kind == "file" else None
+
+        with mock.patch.object(system, "pick_path", pick_path):
+            status, body = await post(port, "/api/pick", {"kind": "file", "title": "Game executable", "start": "", "pattern": "*.exe"})
+            self.assertEqual((status, body), (200, {"path": self.exe, "supported": True}))
+            status, body = await post(port, "/api/pick", {"kind": "folder"})
+            self.assertEqual(body, {"path": "", "supported": False})             # no dialog here: the box is typed in
+        self.assertEqual(asked[0], ("file", "Game executable", "", "*.exe"))
+
+        # a second start of Archway: finds this copy through its note, and no second copy is needed
+        note = app_module.instance_file(os.path.join(self.dir, "cache"), self.config_.path)
+        self.assertNotEqual(note, app_module.instance_file(os.path.join(self.dir, "cache"), self.config_.path + ".other"))
+        self.assertIsNone(await asyncio.to_thread(app_module.hand_over, note, False))       # no note yet
+        app_module._note_instance(note, port, "tok")
+        hub.last_subscriber_gone = 0.0
+        opened: list = []
+        with mock.patch.multiple(system, raise_window=lambda *_a: False,
+                                 open_window=lambda url: opened.append(url) or "app"):
+            url = await asyncio.to_thread(app_module.hand_over, note, True)
+        self.assertEqual(url, f"http://127.0.0.1:{port}/?t=tok")
+        self.assertEqual(opened, [url])                                          # no page was open: a window onto this copy
+        self.assertGreater(hub.last_subscriber_gone, 0.0)                        # and it waits for that window
+        app_module._note_instance(note, closed_port(), "tok")                    # a note left behind by a copy that is gone
+        self.assertIsNone(await asyncio.to_thread(app_module.hand_over, note, False))
+        app_module._forget_instance(note)
+        self.assertFalse(os.path.exists(note))
+        await hub.shutdown()
+        await server.stop()
+
+    async def test_shortcut_starts_archway_the_way_it_is_running(self) -> None:
+        inside = Hub(self.config_, self.profiles, ap_dir=self.ap_dir, inside_archipelago=True,
+                     cache_dir=os.path.join(self.dir, "cache"), restart_args=("--config", "elsewhere.json"))
+        self.assertEqual(inside.shortcut_command(),
+                         (inside.launcher.ap_launcher, ["Archway", "--", "--config", "elsewhere.json"], self.ap_dir))
+        alone = Hub(self.config_, self.profiles, ap_dir=self.ap_dir, inside_archipelago=False,
+                    cache_dir=os.path.join(self.dir, "cache"))
+        _program, arguments, start_in = alone.shortcut_command()
+        self.assertEqual(arguments, ["-m", "archway"])
+        self.assertTrue(os.path.isdir(os.path.join(start_in, "archway")))
+        made: list = []
+        with mock.patch.object(system, "create_shortcut", lambda *args: made.append(args) or "Archway.lnk"):
+            self.assertEqual(alone.make_shortcut(), "Archway.lnk")
+        name, _target, _arguments, _start_in, icon, _about, _folder = made[0]
+        self.assertEqual(name, "Archway")
+        with open(icon, "rb") as handle:
+            self.assertEqual(handle.read(6), b"\x00\x00\x01\x00\x09\x00")       # an .ico holding nine pictures
+
+
+class QuietSite(mock_site.Handler):
+    def log_message(self, fmt, *args) -> None:               # the stand-in site need not narrate the tests
+        pass
+
+
 class HubTests(Sandbox, unittest.IsolatedAsyncioTestCase):
+    def site(self, live: int, dead: int) -> str:
+        mock_site.LIVE_PORT, mock_site.DEAD_PORT = live, dead
+        mock_site.state.clear()
+        site = HTTPServer(("127.0.0.1", 0), QuietSite)
+        threading.Thread(target=site.serve_forever, daemon=True).start()
+        self.addCleanup(site.server_close)
+        self.addCleanup(site.shutdown)
+        return f"http://127.0.0.1:{site.server_address[1]}/room/"
+
     def hub(self, address: str, **room) -> Hub:
         config = self.config(room={"address": address, **room},
                              games=[{"profile": "ap_component", "slot": "Ann", "controller": "pad", "settings": {"component": "Text Client"}}])
@@ -410,6 +537,27 @@ class HubTests(Sandbox, unittest.IsolatedAsyncioTestCase):
             view = await hub.room_check()
             self.assertEqual(view["state"], "other-room")
             self.assertIn("different multiworld", view["detail"])
+
+    async def test_a_sleeping_room_is_left_asleep_until_the_player_wants_it(self) -> None:
+        async with FakeApServer() as server:
+            dead = closed_port()
+            hub = self.hub(f"127.0.0.1:{dead}", url=self.site(server.port, dead) + "SLEEPxxxxx", seed="seed-123")
+            view = await hub.room_check(find=False)                              # what happens when Archway opens
+            self.assertEqual(view["state"], "asleep")
+            self.assertFalse(mock_site.state["SLEEPxxxxx"]["woken"])
+            hub.wake_seconds, hub.poll_seconds = 20, 0.1
+            view = await hub.room_check(find=True)                               # what Play does
+            self.assertEqual((view["state"], view["address"]), ("ok", f"127.0.0.1:{server.port}"))
+            self.assertTrue(mock_site.state["SLEEPxxxxx"]["woken"])
+            self.assertEqual(Config(hub.config.path).load().room["address"], f"127.0.0.1:{server.port}")
+
+    async def test_a_moved_room_is_followed_without_waking_anything(self) -> None:
+        async with FakeApServer() as server:
+            dead = closed_port()
+            hub = self.hub(f"127.0.0.1:{dead}", url=self.site(server.port, dead) + "UPxxxxxxxx", seed="seed-123")
+            view = await hub.room_check(find=False)
+            self.assertEqual((view["state"], view["address"]), ("ok", f"127.0.0.1:{server.port}"))
+            self.assertFalse(mock_site.state["UPxxxxxxxx"]["woken"])
 
     async def test_a_mistyped_port_changes_nothing(self) -> None:
         from archway.httpd import HttpError

@@ -2,16 +2,16 @@
 
 One window for an [Archipelago](https://archipelago.gg) multiworld: your room, your games, their trackers, and the items and hints passing between you and your friends.
 
-![The Play page: one card per slot](docs/images/play.jpg)
+![The Play page: one row per slot](docs/images/play.jpg)
 
 Archway does not replace Archipelago's launcher or clients. It starts them for you, in the right order, with the right address, and keeps that address right when the room moves or falls asleep.
 
 ## What it does
 
-- **Play.** One card per slot. Pressing Play checks the room, finds it again if its port changed, wakes it if it is asleep, opens the tracker if you want it, starts a controller bridge if you chose one, and starts the game and its client with the address and slot filled in. "What will start?" shows the exact commands first.
-- **Feed.** Who sent what to whom, hints and chat, live, in the colours Archipelago's clients use. Filter to what involves you, or see everything your slot has received.
+- **Play.** One row per slot, with the two choices that change from day to day: open the tracker or not, and which controller. Play checks the room, finds it again if its port changed, wakes it if it is asleep, then starts the tracker, a controller bridge if one is needed, and the game and its client with the address and slot filled in.
+- **Feed.** Who sent what to whom, hints and chat, live, in the colours Archipelago's clients use.
 - **Hints.** The hints for all of your slots in one table, your hint points, and a box to ask for a hint with the item names of that slot's game.
-- **Games are data.** Each game is described by a small JSON profile. Three are built in (Super Mario 64 on sm64ex, Symphony of the Night on BizHawk, The Binding of Isaac: Repentance), plus two generic ones that cover any game started from a patch file or from a client in the Archipelago Launcher.
+- **Games are data.** Each game is a small JSON profile. Three are built in (Super Mario 64 on sm64ex, Symphony of the Night on BizHawk, The Binding of Isaac: Repentance), plus two generic ones that cover any game started from a patch file or from a client in the Archipelago Launcher.
 
 ![The Feed page](docs/images/feed.jpg)
 
@@ -19,33 +19,31 @@ Archway does not replace Archipelago's launcher or clients. It starts them for y
 
 ## Status
 
-Version 0.1.0: a working foundation, not a finished product. The room logic, the feed and hints, the launch planning and the page are tested (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#testing)). Launching the three built-in games for real through Archway has not been done yet; their launch plans match the scripts in `hub/`, which are what the original machine still plays with. Windows is the only platform tried.
+Version 0.2.0. Installed on the machine it was built for, inside Archipelago 0.6.8, in place of that machine's desktop shortcuts. What has been tested and how is listed in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#testing); the short version:
 
-## Running it
+- Tested for real: starting from a desktop shortcut and from the Archipelago Launcher, one copy at a time, the window and where it reopens, finding the room on the real Archipelago site, first-run setup, the file pickers, and the feed and hints against a real local server.
+- Checked but not run: the launch commands for the three built-in games are the same as those of the scripts in `hub/`, which that machine played with until now. Pressing Play on them inside Archway had not been done at the time of writing.
+- Not tried: Linux and macOS.
 
-Archway uses the Python standard library only. Nothing needs installing besides Archipelago itself.
+## Installing
 
-**Inside Archipelago** (its own Python, no other Python needed):
+Archway uses the Python standard library only. Nothing needs installing besides Archipelago.
 
 ```
 python tools/build_apworld.py
 ```
 
-Put the resulting `build/archway.apworld` in Archipelago's `custom_worlds` folder (double-clicking the file does that). Then start "Archway" from the Archipelago Launcher, or make a shortcut to `ArchipelagoLauncher.exe "Archway"`.
+Put `build/archway.apworld` in Archipelago's `custom_worlds` folder (double-clicking the file does that). Start "Archway" from the Archipelago Launcher. Settings has a button that puts a shortcut on the desktop; `ArchipelagoLauncher.exe "Archway"` is what it runs.
 
-**On its own**, from a checkout, with Python 3.10 or newer:
+From a checkout, without Archipelago's launcher, with Python 3.10 or newer:
 
 ```
 python -m archway
 ```
 
-Either way a window opens. First use:
+First use: paste the link to your room's page, add the slots that are yours from the list that appears, and fill in what each game asks for.
 
-1. Press "Set room…" and paste the link to your room's page.
-2. Open Settings, press "Find my slots", and add the ones that are yours.
-3. On the Play page, open each card's Setup and fill in what that game asks for.
-
-Archway exits a few seconds after you close its window.
+Archway exits a few seconds after you close its window. Starting it again while it runs brings its window forward.
 
 A slot is only logged in when you connect the feed or send a command; the room sees that, exactly as when you open a text client. Checking the room reads the server's public greeting and logs nothing in.
 
@@ -56,8 +54,9 @@ A slot is only logged in when you connect the feed or send a command; the room s
 | `archway/` | The launcher. Also the folder that becomes `archway.apworld` |
 | `archway/data/profiles/` | The built-in game profiles |
 | `archway/data/ui/` | The page: plain HTML, CSS and JavaScript |
-| `tests/` | 39 tests; `python -m unittest discover -s tests -t .` |
+| `tests/` | 47 tests; `python -m unittest discover -s tests -t .` |
 | `tools/build_apworld.py` | Packages `archway/` for Archipelago |
+| `tools/make_icons.ps1` | Rebuilds the icon files from `icon.svg` |
 | `tools/try_session.py` | Follows a room from the command line |
 | `tools/mock_site.py` | Stand-in for the Archipelago site, for testing "port moved" and "room asleep" |
 | `examples/archway.example.json` | A filled-in settings file |
