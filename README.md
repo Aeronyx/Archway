@@ -27,25 +27,31 @@ Version 0.2.0. Installed on the machine it was built for, inside Archipelago 0.6
 
 ## Installing
 
-Archway uses the Python standard library only. Nothing needs installing besides Archipelago.
+1. Download `archway.apworld` from the [latest release](https://github.com/Aeronyx/Archway/releases/latest).
+2. Double-click it, or put it in the `custom_worlds` folder of your Archipelago install.
+3. Restart the Archipelago Launcher and open "Archway".
 
-```
-python tools/build_apworld.py
-```
-
-Put `build/archway.apworld` in Archipelago's `custom_worlds` folder (double-clicking the file does that). Start "Archway" from the Archipelago Launcher. Settings has a button that puts a shortcut on the desktop; `ArchipelagoLauncher.exe "Archway"` is what it runs.
-
-From a checkout, without Archipelago's launcher, with Python 3.10 or newer:
-
-```
-python -m archway
-```
+Nothing else needs installing: Archway runs on the Python that Archipelago brings with it. Settings has a button that puts a shortcut on the desktop; `ArchipelagoLauncher.exe "Archway"` is what it runs.
 
 First use: paste the link to your room's page, add the slots that are yours from the list that appears, and fill in what each game asks for.
 
 Archway exits a few seconds after you close its window. Starting it again while it runs brings its window forward.
 
 A slot is only logged in when you connect the feed or send a command; the room sees that, exactly as when you open a text client. Checking the room reads the server's public greeting and logs nothing in.
+
+### From a checkout
+
+To build the package yourself (the result is `build/archway.apworld`):
+
+```
+python tools/build_apworld.py
+```
+
+To run Archway without Archipelago's launcher, with Python 3.10 or newer:
+
+```
+python -m archway
+```
 
 ## What is in this repository
 
