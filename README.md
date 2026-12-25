@@ -65,4 +65,4 @@ Shortcuts: point a shortcut at a `.cmd` file and set it to run **minimised**, so
 
 ## Licence
 
-None chosen yet. Until the owner adds one, treat this as shared for reading and discussion.
+MIT. See [LICENSE](LICENSE). It covers the scripts and documents in this repository, not the games, emulators, trackers or Archipelago worlds they start, which have their own licences.
