@@ -1,0 +1,450 @@
+"""Settings, profiles, launch planning, the bridge lifecycle, the page server and the hub."""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+import zipfile
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+from archway import launch, system                                        # noqa: E402
+from archway.config import Config, ConfigError                            # noqa: E402
+from archway.httpd import EventStream, HttpServer, json_response          # noqa: E402
+from archway.hub import Hub                                               # noqa: E402
+from archway.launch import LaunchError, Launcher, expand, prefill_address, set_patch_server   # noqa: E402
+from archway.profiles import Profiles                                     # noqa: E402
+from tests.fakes import FakeApServer, closed_port                         # noqa: E402
+
+
+class Sandbox(unittest.TestCase):
+    """A temporary folder with stand-in files for the programs a profile points at."""
+
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.dir = temp.name
+        self.ap_dir = self.file("ap", "ArchipelagoLauncher.exe" if system.IS_WINDOWS else "ArchipelagoLauncher")[0]
+        self.profiles = Profiles().load_builtin()
+
+    def file(self, *parts: str, content: bytes = b"") -> tuple[str, str]:
+        path = os.path.join(self.dir, *parts)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as handle:
+            handle.write(content)
+        return os.path.dirname(path), path
+
+    def config(self, **data) -> Config:
+        config = Config(os.path.join(self.dir, "archway.json"))
+        config.replace(data)
+        return config
+
+
+class ConfigTests(Sandbox):
+    def test_defaults_ids_and_round_trip(self) -> None:
+        config = self.config(games=[{"profile": "sm64ex", "slot": "My Slot"}, {"profile": "sotn", "slot": "My Slot"}])
+        self.assertEqual([g["id"] for g in config.games], ["my-slot", "my-slot-2"])
+        self.assertTrue(config.games[0]["tracker"])
+        self.assertEqual(config.slot_names(), ["My Slot"])
+        config.room["address"] = "archipelago.gg:38281"
+        config.save()
+        again = Config(config.path).load()
+        self.assertEqual(again.data, config.data)
+        self.assertFalse([n for n in os.listdir(self.dir) if n.endswith(".tmp")])
+
+    def test_rejects_nonsense(self) -> None:
+        for bad in ([], {"games": {}}, {"games": [{"slot": "no profile"}]}, {"games": ["text"]}):
+            with self.assertRaises(ConfigError):
+                Config("unused").replace(bad)
+
+
+class ProfileTests(Sandbox):
+    def test_built_in_profiles_load_and_match(self) -> None:
+        self.assertEqual(self.profiles.problems, [])
+        self.assertEqual(set(self.profiles.all), {"sm64ex", "sotn", "tboir", "ap_patch", "ap_component"})
+        self.assertEqual(self.profiles.match("Super Mario 64"), "sm64ex")
+        self.assertEqual(self.profiles.match("Symphony of the Night"), "sotn")
+        self.assertIsNone(self.profiles.match("Some Other Game"))
+
+    def test_a_players_own_profile_replaces_a_built_in(self) -> None:
+        self.file("mine", "sotn.json", content=json.dumps({"id": "sotn", "name": "My SOTN", "steps": [{"open": "x"}]}).encode())
+        self.file("mine", "broken.json", content=b"{not json")
+        profiles = Profiles().load_builtin().load_folder(os.path.join(self.dir, "mine"))
+        self.assertEqual(profiles.get("sotn")["name"], "My SOTN")
+        self.assertEqual(len(profiles.problems), 1)
+
+
+class TextTests(unittest.TestCase):
+    def test_expand(self) -> None:
+        values = {"exe": os.path.join("games", "sm64", "game.exe"), "patch": r"D:\Hub\SOTN\P1_Me.apsotn", "empty": ""}
+        self.assertEqual(expand("{exe:dir}", values), os.path.join("games", "sm64"))
+        self.assertEqual(expand("{patch:fs}", values), "D:/Hub/SOTN/P1_Me.apsotn")
+        self.assertEqual(expand("{exe:stem}", values), "game")
+        self.assertEqual(expand("x{empty}y", values), "xy")
+        with self.assertRaises(LaunchError):
+            expand("{nope}", values)
+
+
+class PatchTests(Sandbox):
+    def _patch(self) -> str:
+        _folder, path = self.file("P1_Me.apsotn")
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("options.json", json.dumps({"a": 1}), compress_type=zipfile.ZIP_DEFLATED)
+            archive.writestr("token_data.bin", bytes(range(256)) * 40, compress_type=zipfile.ZIP_STORED)
+            archive.writestr("archipelago.json", json.dumps({"server": "archipelago.gg:11111", "player": 1,
+                                                              "game": "Symphony of the Night", "version": 7}))
+        return path
+
+    def test_only_the_server_field_changes(self) -> None:
+        path = self._patch()
+        with open(path, "rb") as handle:
+            before = handle.read()
+        self.assertTrue(set_patch_server(path, "archipelago.gg:22222"))
+        with zipfile.ZipFile(path) as archive:
+            self.assertIsNone(archive.testzip())
+            manifest = json.loads(archive.read("archipelago.json"))
+            self.assertEqual(manifest, {"server": "archipelago.gg:22222", "player": 1,
+                                        "game": "Symphony of the Night", "version": 7})
+            self.assertEqual(archive.read("token_data.bin"), bytes(range(256)) * 40)
+            self.assertEqual(json.loads(archive.read("options.json")), {"a": 1})
+            self.assertEqual(archive.getinfo("token_data.bin").compress_type, zipfile.ZIP_STORED)
+        with open(path + ".original", "rb") as handle:
+            self.assertEqual(handle.read(), before)                    # the untouched copy
+        self.assertFalse(set_patch_server(path, "archipelago.gg:22222"))  # already right: nothing to do
+        self.assertTrue(set_patch_server(path, "archipelago.gg:33333"))
+        with open(path + ".original", "rb") as handle:
+            self.assertEqual(handle.read(), before)                    # still the first one
+        self.assertFalse(os.path.exists(path + ".tmp"))
+
+    def test_not_a_patch_file(self) -> None:
+        _folder, path = self.file("other.zip")
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("readme.txt", "hi")
+        with self.assertRaises(LaunchError):
+            set_patch_server(path, "archipelago.gg:1")
+
+    def test_prefill_without_archipelago(self) -> None:
+        path = os.path.join(self.dir, "_persistent_storage.yaml")
+        prefill_address(self.dir, "Me:None@archipelago.gg:1", False)
+        with open(path, encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), "client:\n  last_server_address: Me:None@archipelago.gg:1\n")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("client:\n  last_server_address: old:9\n  other: 1\nmore:\n  x: 2\n")
+        prefill_address(self.dir, "Me:None@archipelago.gg:2", False)
+        with open(path, encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), "client:\n  last_server_address: Me:None@archipelago.gg:2\n  other: 1\nmore:\n  x: 2\n")
+
+
+class HubSandbox(Sandbox):
+    """Stand-ins for one player's hub: three games, their trackers, the controller bridge."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.exe_dir, self.exe = self.file("SM64", "us_pc", "sm64.us.f3dex2e.exe")
+        self.runtime = self.file("SM64", "mingw64", "bin", "x.dll")[0]
+        self.tracker_dir, self.tracker = self.file("Trackers", "PopTracker-SM64", "poptracker.exe")
+        self.bridge_dir, self.bridge = self.file("Delfinovin", "DelfinovinUI.exe")
+        self.patch_dir, self.patch = self.file("SOTN", "P1_Me.apsotn")
+        self.config_ = self.config(
+            tools={"delfinovin": self.bridge},
+            games=[
+                {"id": "sm64", "profile": "sm64ex", "slot": "MeSM64",
+                 "settings": {"exe": self.exe, "runtime_path": self.runtime, "tracker_exe": self.tracker}},
+                {"id": "sotn", "profile": "sotn", "slot": "MeSOTN", "settings": {"patch": self.patch, "tracker_exe": self.tracker}},
+                {"id": "isaac", "profile": "tboir", "slot": "MeIsaac", "controller": "pad"},
+            ])
+        self.launcher = Launcher(self.config_, self.profiles, ap_dir=self.ap_dir)
+        patcher = mock.patch.multiple(system, window_open=lambda _t: False, image_running=lambda _i: False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def plan(self, game_id: str, **kwargs) -> launch.Plan:
+        return self.launcher.plan(self.config_.game(game_id), "archipelago.gg:38281", **kwargs)
+
+
+class PlanTests(HubSandbox):
+    """The plans must come out as the commands the tested batch launchers issued."""
+
+    def test_sm64_with_the_gamecube_adapter(self) -> None:
+        plan = self.plan("sm64", adapter_present=True)
+        self.assertEqual((plan.problems, plan.warnings, plan.controller), ([], [], "gamecube"))
+        tracker, bridge, game = plan.actions
+        self.assertEqual((tracker.kind, tracker.exe, tracker.cwd), ("tracker", self.tracker, self.tracker_dir))
+        self.assertEqual(tracker.args, ["--load-pack", "pharware-sm64-pack", "--pack-variant", "standard",
+                                        "--ap-host", "archipelago.gg:38281", "--ap-slot", "MeSM64"])
+        self.assertEqual((bridge.kind, bridge.exe, bridge.skip), ("bridge", self.bridge, ""))
+        self.assertEqual((game.kind, game.exe, game.cwd, game.path_prepend), ("start", self.exe, self.exe_dir, [self.runtime]))
+        self.assertEqual(game.args, ["--sm64ap_name", "MeSM64", "--sm64ap_ip", "archipelago.gg:38281",
+                                     "--configfile", "sm64config_gc.txt"])
+        self.assertEqual(plan.watch, {"step": 0})
+
+    def test_sm64_choices(self) -> None:
+        game = self.config_.game("sm64")
+        plain = self.plan("sm64", adapter_present=False)
+        self.assertEqual(plain.controller, "pad")
+        self.assertEqual([a.kind for a in plain.actions], ["tracker", "start"])
+        self.assertNotIn("--configfile", plain.actions[-1].args)
+
+        game["tracker"] = False
+        game["controller"] = "pad"                                 # explicit choice beats the plugged-in adapter
+        chosen = self.plan("sm64", adapter_present=True)
+        self.assertEqual([a.kind for a in chosen.actions], ["start"])
+
+        with_password = self.launcher.plan(game, "archipelago.gg:38281", "secret", adapter_present=False)
+        self.assertEqual(with_password.actions[-1].args[-2:], ["--sm64ap_passwd", "secret"])
+
+        tracker_only = self.plan("sm64", tracker_only=True)        # works even with the tracker switched off
+        self.assertEqual([a.kind for a in tracker_only.actions], ["tracker"])
+
+    def test_tracker_already_open_and_bridge_already_running(self) -> None:
+        with mock.patch.multiple(system, window_open=lambda _t: True, image_running=lambda _i: True):
+            plan = self.plan("sm64", adapter_present=True)
+        self.assertEqual([(a.kind, a.skip) for a in plan.actions],
+                         [("tracker", "already open"), ("bridge", "already running"), ("start", "")])
+
+    def test_sotn(self) -> None:
+        plan = self.plan("sotn", adapter_present=False)
+        self.assertEqual(plan.problems, [])
+        tracker, patch, game = plan.actions
+        self.assertEqual(tracker.args[:4], ["--load-pack", "sotn_ap_maptracker", "--pack-variant", "standard"])
+        self.assertEqual((patch.kind, patch.target), ("patch", self.patch))
+        self.assertEqual(game.exe, self.launcher.ap_launcher)
+        self.assertEqual(game.args, [self.patch.replace("\\", "/")])            # forward slashes for this patcher
+        self.assertEqual(game.cwd, self.patch_dir)
+        self.assertEqual(plan.watch["image"], "EmuHawk.exe")
+
+    def test_isaac_never_gets_the_bridge(self) -> None:
+        self.config_.game("isaac")["controller"] = "auto"
+        plan = self.plan("isaac", adapter_present=True)
+        self.assertEqual([a.kind for a in plan.actions], ["prefill", "open", "start"])
+        self.assertEqual(plan.actions[0].target, "MeIsaac:None@archipelago.gg:38281")
+        self.assertEqual(plan.actions[1].target, "steam://rungameid/250900")
+        self.assertEqual((plan.actions[2].exe, plan.actions[2].args), (self.launcher.ap_launcher, ["Isaac Client"]))
+
+    def test_problems_and_warnings(self) -> None:
+        game = self.config_.game("sm64")
+        game["settings"]["exe"] = os.path.join(self.dir, "missing.exe")
+        self.assertTrue(any("was not found" in p for p in self.plan("sm64").problems))
+        game["settings"]["exe"] = ""
+        self.assertEqual(self.launcher.problems(game, self.profiles.get("sm64ex")), ["Game executable is not set"])
+        game["settings"]["exe"] = self.exe
+        game["settings"]["tracker_exe"] = ""
+        self.config_.tools["delfinovin"] = ""
+        plan = self.plan("sm64", adapter_present=True)
+        self.assertEqual(plan.problems, [])
+        self.assertEqual(len(plan.warnings), 2)                    # no tracker, no bridge: start anyway
+        self.assertEqual([a.kind for a in plan.actions], ["start"])
+        self.assertEqual(self.launcher.plan(game, "").problems, ["the room address is not set"])
+
+
+class FakeProcess:
+    def __init__(self) -> None:
+        self.done = threading.Event()
+        self.terminated = False
+
+    def wait(self) -> int:
+        self.done.wait(10)
+        return 0
+
+    def terminate(self) -> None:
+        self.terminated = True
+
+
+class LifecycleTests(HubSandbox, unittest.IsolatedAsyncioTestCase):
+    async def test_bridge_is_closed_when_the_last_game_using_it_ends(self) -> None:
+        started: list = []
+
+        def start(exe, args=(), cwd="", path_prepend=()):
+            process = FakeProcess()
+            started.append((os.path.basename(exe), process))
+            return process
+
+        running = {"DelfinovinUI.exe": False}
+        with mock.patch.multiple(system, start=start, image_running=lambda image: running.get(image, False)), \
+                mock.patch.object(launch, "BRIDGE_SETTLE_SECONDS", 0):
+            self.config_.game("sm64")["tracker"] = False
+            first = self.plan("sm64", adapter_present=True)
+            await self.launcher.execute(first)
+            self.assertEqual([name for name, _p in started], ["DelfinovinUI.exe", "sm64.us.f3dex2e.exe"])
+            bridge = started[0][1]
+            self.assertTrue(self.launcher.running("sm64"))
+            self.assertTrue(self.launcher.busy)
+
+            running["DelfinovinUI.exe"] = True                       # a second game finds the bridge running
+            self.config_.add_game("sm64ex", "Second")["settings"] = dict(self.config_.game("sm64")["settings"])
+            second = self.launcher.plan(self.config_.game("second"), "archipelago.gg:38281", adapter_present=True)
+            self.assertEqual([(a.kind, a.skip) for a in second.actions if a.kind == "bridge"], [("bridge", "already running")])
+            await self.launcher.execute(second)
+
+            started[1][1].done.set()                                  # the first game exits
+            await asyncio.sleep(0.2)
+            self.assertFalse(self.launcher.running("sm64"))
+            self.assertFalse(bridge.terminated)                       # still needed by the second
+            started[-1][1].done.set()
+            await asyncio.sleep(0.2)
+            self.assertTrue(bridge.terminated)
+            self.assertFalse(self.launcher.busy)
+
+    async def test_a_bridge_someone_else_started_is_left_alone(self) -> None:
+        started: list = []
+
+        def start(exe, args=(), cwd="", path_prepend=()):
+            process = FakeProcess()
+            started.append((os.path.basename(exe), process))
+            return process
+
+        with mock.patch.multiple(system, start=start, image_running=lambda image: image == "DelfinovinUI.exe"):
+            self.config_.game("sm64")["tracker"] = False
+            await self.launcher.execute(self.plan("sm64", adapter_present=True))
+            self.assertEqual([name for name, _p in started], ["sm64.us.f3dex2e.exe"])
+            started[0][1].done.set()
+            await asyncio.sleep(0.2)
+            self.assertIsNone(self.launcher._bridge)
+
+    async def test_a_game_started_by_another_program_is_watched_by_name(self) -> None:
+        """SOTN: Archipelago starts the emulator, so Archway watches for EmuHawk.exe to come and go."""
+        started: list = []
+        emulator = iter([False, True, True, False])                 # starting, running, running, gone
+
+        def start(exe, args=(), cwd="", path_prepend=()):
+            started.append((os.path.basename(exe), FakeProcess()))
+            return started[-1][1]
+
+        def image_running(image):
+            return next(emulator, False) if image == "EmuHawk.exe" else False
+
+        _folder, patch = self.patch_dir, self.patch
+        with zipfile.ZipFile(patch, "w") as archive:
+            archive.writestr("archipelago.json", json.dumps({"server": "old:1"}))
+        with mock.patch.multiple(system, start=start, image_running=image_running), \
+                mock.patch.multiple(launch, BRIDGE_SETTLE_SECONDS=0, APPEAR_POLL_SECONDS=0.05, GONE_POLL_SECONDS=0.05):
+            self.config_.game("sotn")["tracker"] = False
+            await self.launcher.execute(self.plan("sotn", adapter_present=True))
+            self.assertEqual([name for name, _p in started], ["DelfinovinUI.exe", os.path.basename(self.launcher.ap_launcher)])
+            self.assertTrue(self.launcher.running("sotn"))
+            with zipfile.ZipFile(patch) as archive:                  # the address went into the patch file first
+                self.assertEqual(json.loads(archive.read("archipelago.json"))["server"], "archipelago.gg:38281")
+            await asyncio.sleep(0.5)
+            self.assertFalse(self.launcher.running("sotn"))
+            self.assertTrue(started[0][1].terminated)                # bridge closed once the emulator was gone
+
+    async def test_problems_stop_a_launch(self) -> None:
+        self.config_.game("sm64")["settings"]["exe"] = ""
+        with self.assertRaises(LaunchError):
+            await self.launcher.execute(self.plan("sm64"))
+
+
+async def http(port: int, method: str, path: str, headers: dict, body: bytes = b"") -> tuple[int, bytes]:
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    lines = [f"{method} {path} HTTP/1.1"] + [f"{k}: {v}" for k, v in headers.items()]
+    if body:
+        lines.append(f"Content-Length: {len(body)}")
+    writer.write(("\r\n".join(lines) + "\r\n\r\n").encode() + body)
+    await writer.drain()
+    raw = await asyncio.wait_for(reader.read(), 5)
+    writer.close()
+    head, _, payload = raw.partition(b"\r\n\r\n")
+    return int(head.split(b" ")[1]), payload
+
+
+class PageServerTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self.server = HttpServer("the-token")
+
+        async def hello(_request):
+            return json_response({"hello": True})
+
+        async def echo(request):
+            return json_response(request.json())
+
+        self.server.add("GET", "/api/hello", hello)
+        self.server.add("POST", "/api/echo", echo)
+        self.port = await self.server.start()
+        self.host = {"Host": f"127.0.0.1:{self.port}"}
+
+    async def asyncTearDown(self) -> None:
+        await self.server.stop()
+
+    async def test_access_rules(self) -> None:
+        good = {**self.host, "X-Archway-Token": "the-token"}
+        self.assertEqual((await http(self.port, "GET", "/api/hello", good))[0], 200)
+        self.assertEqual((await http(self.port, "GET", "/api/hello?t=the-token", self.host))[0], 200)
+        self.assertEqual((await http(self.port, "GET", "/api/hello", self.host))[0], 403)                      # no token
+        self.assertEqual((await http(self.port, "GET", "/api/hello", {**good, "X-Archway-Token": "x"}))[0], 403)
+        self.assertEqual((await http(self.port, "GET", "/api/hello", {**good, "Host": "evil.example"}))[0], 403)
+        self.assertEqual((await http(self.port, "GET", "/api/nothing", good))[0], 404)
+        self.assertEqual((await http(self.port, "DELETE", "/api/hello", {**good, "Content-Type": "application/json"}))[0], 405)
+        # a form post from another page could not set the JSON content type without asking first
+        self.assertEqual((await http(self.port, "POST", "/api/echo", {**good, "Content-Type": "text/plain"}, b"{}"))[0], 400)
+        status, body = await http(self.port, "POST", "/api/echo", {**good, "Content-Type": "application/json"}, b'{"a": 1}')
+        self.assertEqual((status, json.loads(body)), (200, {"a": 1}))
+        self.assertEqual((await http(self.port, "POST", "/api/echo", {**good, "Content-Type": "application/json"}, b"{oops"))[0], 400)
+
+
+class HubTests(Sandbox, unittest.IsolatedAsyncioTestCase):
+    def hub(self, address: str, **room) -> Hub:
+        config = self.config(room={"address": address, **room},
+                             games=[{"profile": "ap_component", "slot": "Ann", "controller": "pad", "settings": {"component": "Text Client"}}])
+        hub = Hub(config, self.profiles, ap_dir=self.ap_dir, inside_archipelago=False,
+                  cache_dir=os.path.join(self.dir, "cache"), wake_seconds=1)
+        self.messages: list = []
+        hub.publish = lambda kind, data=None: self.messages.append((kind, data or {}))   # type: ignore[method-assign]
+        hub.feed.publish = hub.publish
+        return hub
+
+    async def test_room_check_learns_the_multiworld_and_notices_a_stranger(self) -> None:
+        async with FakeApServer(seed="mine") as server:
+            hub = self.hub(f"127.0.0.1:{server.port}")
+            view = await hub.room_check()
+            self.assertEqual((view["state"], view["knows_seed"]), ("ok", True))
+            self.assertEqual(Config(hub.config.path).load().room["seed"], "mine")      # saved
+            self.assertEqual(server.received, [])                                        # nobody logged in
+        async with FakeApServer(seed="someone-else") as other:
+            hub.config.room["address"] = f"127.0.0.1:{other.port}"
+            view = await hub.room_check()
+            self.assertEqual(view["state"], "other-room")
+            self.assertIn("different multiworld", view["detail"])
+
+    async def test_a_mistyped_port_changes_nothing(self) -> None:
+        from archway.httpd import HttpError
+        async with FakeApServer() as server:
+            hub = self.hub(f"127.0.0.1:{server.port}")
+            await hub.room_check()
+            for text in ("abc", str(closed_port())):
+                with self.assertRaises(HttpError):
+                    await hub.room_set(text)
+            self.assertEqual(hub.config.room["address"], f"127.0.0.1:{server.port}")
+            self.assertEqual(hub.room["state"], "ok")
+
+    async def test_feed_follows_the_room_and_sends_commands(self) -> None:
+        async with FakeApServer() as server:
+            hub = self.hub(f"127.0.0.1:{server.port}")
+            await hub.feed_connect()
+            for _ in range(50):
+                if hub.feed.view()["state"] == "connected":
+                    break
+                await asyncio.sleep(0.05)
+            self.assertEqual(hub.feed.view()["state"], "connected")
+            self.assertEqual(hub.feed.item_names("Ann"), ["Shield", "Sword", "Trap Door"])
+            await hub.feed_say("Ann", "!hint Sword")
+            await asyncio.sleep(0.2)
+            self.assertEqual(hub.feed.entries[-1]["message"], "!hint Sword")
+            self.assertEqual(hub.snapshot()["items"]["Ann"]["count"], 1)
+            await hub.shutdown()
+            self.assertIn({"cmd": "Say", "text": "!hint Sword"}, server.received)
+
+    async def test_snapshot_describes_each_game(self) -> None:
+        hub = self.hub(f"127.0.0.1:{closed_port()}")
+        game = hub.snapshot()["games"][0]
+        self.assertEqual((game["slot"], game["problems"], game["tracker"]["kind"]), ("Ann", [], "none"))
+        self.assertEqual(game["controller"]["resolved"], "pad")
+
+
+if __name__ == "__main__":
+    unittest.main()

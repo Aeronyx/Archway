@@ -24,8 +24,8 @@ import json
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-LIVE_PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 38281
-DEAD_PORT = int(sys.argv[2]) if len(sys.argv) > 2 else 38282
+LIVE_PORT = 38281           # set from the command line below; the tests set both directly
+DEAD_PORT = 38282
 state = {}
 
 
@@ -70,5 +70,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 1:
+        LIVE_PORT = int(sys.argv[1])
+    if len(sys.argv) > 2:
+        DEAD_PORT = int(sys.argv[2])
     print("mock site on http://127.0.0.1:8765  live port %d, dead port %d" % (LIVE_PORT, DEAD_PORT))
     HTTPServer(("127.0.0.1", 8765), Handler).serve_forever()

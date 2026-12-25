@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "id": "ap_component",
+  "name": "Archipelago client",
+  "about": "Any game whose client is an entry in the Archipelago Launcher. The address bar is filled in for you.",
+  "ap_games": [],
+  "settings": {
+    "component": {"label": "Client name", "hint": "exactly as the Archipelago Launcher lists it, e.g. Text Client", "kind": "text", "required": true},
+    "game_exe": {"label": "Game to start with it", "hint": "optional: the game's executable", "kind": "file"}
+  },
+  "address": {"via": "prefill"},
+  "steps": [
+    {"start": "{game_exe}", "cwd": "{game_exe:dir}", "optional": true, "role": "game"},
+    {"start": "{ap_launcher}", "args": ["{component}"], "cwd": "{ap_dir}"}
+  ],
+  "controllers": {
+    "pad": {"label": "Keyboard or controller"},
+    "gamecube": {"label": "GameCube adapter (Delfinovin)", "bridge": "delfinovin"}
+  },
+  "notes": ["Press Connect in the client: the address and your slot name are already in its address bar."]
+}

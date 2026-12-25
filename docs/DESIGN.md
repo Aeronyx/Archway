@@ -1,5 +1,7 @@
 # Design notes
 
+These notes describe the original scripts in `hub/` and what running them taught. The launcher that grew out of them is described in [ARCHITECTURE.md](ARCHITECTURE.md).
+
 Written for someone who knows Archipelago and wants to turn this into a general launcher. It says what the scripts do, which Archipelago behaviour each step relies on, how far each step was tested, and what broke on the way.
 
 File and function names in Archipelago's source refer to the `main` branch of `ArchipelagoMW/Archipelago` as read in December 2026. Check them against the current source before relying on them.
@@ -152,7 +154,18 @@ The launchers were checked by dry run: copy them, replace `start`, `taskkill` an
 
 The window itself was driven through UI Automation, started from a shortcut set to run minimised, since that is how players start it.
 
-README.md has the table of what passed and what has not been seen for real. The important gap: waking a really sleeping room has only been tested against the mock.
+What passed, and what has not been seen for real:
+
+| Path | How |
+|---|---|
+| Room up, right multiworld | Live room, repeatedly. Adds about one second to a launch |
+| Port refused, new port typed | Live room, real window driven by UI automation from a minimised shortcut |
+| Port answers with a different multiworld | Simulated by changing the expected seed. Not seen with a real foreign room |
+| Port moved, found through the site | Live site and live room. About four seconds, no window |
+| Room asleep, woken through the room page | `tools/mock_site.py` only. Not yet seen against a really sleeping room |
+| Site down, room never comes up | Mock; falls back to the prompt |
+| Games connecting on the saved address | SM64 and SOTN played live. Isaac launched, not yet connected |
+| Relocatable scripts | Dry runs with the real starts replaced by echoes, on the original layout and in a scratch folder; build script with a stub compile |
 
 ## Ideas for a general launcher
 

@@ -1,0 +1,109 @@
+"""Game profiles: everything Archway knows about starting one game, as data.
+
+A profile is a JSON file. The built-in ones live in archway/data/profiles/; a folder
+of the player's own profiles can be added next to the settings file. Adding
+support for a game should mean writing a profile, not code.
+
+    id, name, about      identification and one line for the game card
+    ap_games             Archipelago game names this profile fits (used when adding a slot)
+    settings             the paths or values the profile needs from the player
+    address              how the room address reaches the game:
+                           {"via": "args"}                    through the command line of a step
+                           {"via": "patch", "file": "{patch}"} the "server" field inside the patch file
+                           {"via": "prefill"}                 the address bar of an Archipelago client
+    steps                what to start, in order: {"start": exe, "args": [...], "cwd": ...}
+                         or {"open": "steam://..."}
+    watch                how to tell the game has ended: {"step": 0} or {"image": "EmuHawk.exe"}
+    tracker              {"kind": "poptracker", "pack": uid, "variant": name, "window_title": prefix}
+                         or {"kind": "builtin", "label": "..."}
+    controllers          named ways to play; one may ask for a controller bridge and add arguments
+    notes                short reminders shown on the game card
+
+Text in steps may use {slot} {address} {host} {port} {password} {ap_dir}
+{ap_launcher} and any setting by name, with :dir (containing folder),
+:fs (forward slashes) or :stem (file name without extension) after the name.
+"""
+from __future__ import annotations
+
+import json
+import os
+import pkgutil
+from typing import Optional
+
+BUILTIN = ("sm64ex", "sotn", "tboir", "ap_patch", "ap_component")
+SCHEMA = 1
+
+
+class ProfileError(Exception):
+    pass
+
+
+def _check(profile: dict, origin: str) -> dict:
+    if not isinstance(profile, dict):
+        raise ProfileError(f"{origin}: a profile must be a JSON object")
+    for key in ("id", "name", "steps"):
+        if not profile.get(key):
+            raise ProfileError(f'{origin}: missing "{key}"')
+    if profile.get("schema", SCHEMA) > SCHEMA:
+        raise ProfileError(f"{origin}: written for a newer Archway (schema {profile['schema']})")
+    profile.setdefault("about", "")
+    profile.setdefault("ap_games", [])
+    profile.setdefault("settings", {})
+    profile.setdefault("address", {"via": "prefill"})
+    profile.setdefault("controllers", {"pad": {"label": "Keyboard or controller"}})
+    profile.setdefault("notes", [])
+    if profile["address"].get("via") not in ("args", "patch", "prefill"):
+        raise ProfileError(f'{origin}: unknown address method "{profile["address"].get("via")}"')
+    return profile
+
+
+class Profiles:
+    def __init__(self) -> None:
+        self.all: dict[str, dict] = {}
+        self.problems: list[str] = []
+
+    def load_builtin(self) -> "Profiles":
+        for name in BUILTIN:
+            raw = pkgutil.get_data(__package__, f"data/profiles/{name}.json")
+            if raw is None:
+                self.problems.append(f"built-in profile {name} is missing")
+                continue
+            try:
+                profile = _check(json.loads(raw.decode("utf-8")), f"data/profiles/{name}.json")
+            except (ValueError, ProfileError) as exc:
+                self.problems.append(str(exc))
+                continue
+            self.all[profile["id"]] = profile
+        return self
+
+    def load_folder(self, folder: str) -> "Profiles":
+        """The player's own profiles; one with a built-in id replaces the built-in."""
+        try:
+            names = sorted(n for n in os.listdir(folder) if n.lower().endswith(".json"))
+        except OSError:
+            return self
+        for name in names:
+            path = os.path.join(folder, name)
+            try:
+                with open(path, "r", encoding="utf-8") as handle:
+                    profile = _check(json.load(handle), path)
+            except (OSError, ValueError, ProfileError) as exc:
+                self.problems.append(str(exc))
+                continue
+            profile["custom"] = True
+            self.all[profile["id"]] = profile
+        return self
+
+    def get(self, profile_id: str) -> Optional[dict]:
+        return self.all.get(profile_id)
+
+    def match(self, ap_game: str) -> Optional[str]:
+        """The profile written for this Archipelago game, if there is one."""
+        for profile in self.all.values():
+            if ap_game in profile.get("ap_games", []):
+                return profile["id"]
+        return None
+
+    def summary(self) -> list[dict]:
+        return [{"id": p["id"], "name": p["name"], "about": p["about"], "ap_games": p["ap_games"],
+                 "generic": not p["ap_games"]} for p in self.all.values()]

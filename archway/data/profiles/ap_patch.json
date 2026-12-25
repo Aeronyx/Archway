@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "ap_patch",
+  "name": "Patch-file game",
+  "about": "Any game that starts by opening a patch file with Archipelago (BizHawk, SNI and similar clients).",
+  "ap_games": [],
+  "settings": {
+    "patch": {"label": "Patch file", "hint": "the .ap... file for your slot", "kind": "file", "required": true},
+    "tracker_exe": {"label": "PopTracker", "hint": "optional", "kind": "file"},
+    "tracker_pack": {"label": "PopTracker pack id", "hint": "optional, e.g. pharware-sm64-pack", "kind": "text"},
+    "tracker_variant": {"label": "PopTracker pack variant", "hint": "optional, usually standard", "kind": "text"}
+  },
+  "address": {"via": "patch", "file": "{patch}"},
+  "steps": [
+    {"start": "{ap_launcher}", "args": ["{patch}"], "cwd": "{patch:dir}", "role": "game"}
+  ],
+  "tracker": {"kind": "poptracker", "pack": "{tracker_pack}", "variant": "{tracker_variant}"},
+  "controllers": {
+    "pad": {"label": "Keyboard or controller"},
+    "gamecube": {"label": "GameCube adapter (Delfinovin)", "bridge": "delfinovin"}
+  },
+  "notes": []
+}

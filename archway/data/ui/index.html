@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Archway</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <div id="app">
+    <aside class="side">
+      <div class="brand"><img src="/icon.svg" alt="" width="28" height="28"><span>Archway</span></div>
+      <nav id="nav" aria-label="Pages">
+        <button type="button" data-page="play" class="on">Play</button>
+        <button type="button" data-page="feed">Feed<span class="count" id="feed-count" hidden></span></button>
+        <button type="button" data-page="hints">Hints<span class="count" id="hint-count" hidden></span></button>
+        <button type="button" data-page="settings">Settings</button>
+      </nav>
+      <div class="side-foot" id="side-foot"></div>
+    </aside>
+    <main>
+      <header class="roombar" id="roombar" aria-live="polite"></header>
+      <section class="page" id="page-play"></section>
+      <section class="page" id="page-feed" hidden></section>
+      <section class="page" id="page-hints" hidden></section>
+      <section class="page" id="page-settings" hidden></section>
+    </main>
+  </div>
+  <dialog id="dialog"></dialog>
+  <div id="toasts" aria-live="polite"></div>
+  <div id="stopped" hidden>
+    <div>
+      <h2>Archway has stopped</h2>
+      <p>This window lost its connection to the launcher. Close it and start Archway again.</p>
+    </div>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>

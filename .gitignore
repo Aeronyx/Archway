@@ -21,3 +21,12 @@ hub/_downloads/
 *.ap*
 *.dat
 *.tmp
+
+# Archway development
+__pycache__/
+*.pyc
+build/
+# a player's own settings, cache and profiles, if kept inside a checkout
+/archway.json
+/archway-cache/
+/archway-profiles/

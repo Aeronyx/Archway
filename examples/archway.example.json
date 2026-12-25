@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "archipelago_dir": "",
+  "room": {
+    "url": "https://archipelago.gg/room/AbCdEfGhIjKlMnOpQrStUv",
+    "address": "archipelago.gg:38281",
+    "password": "",
+    "seed": ""
+  },
+  "feed": {"auto_connect": false, "slots": "first"},
+  "tools": {
+    "delfinovin": "D:\\Hub\\Delfinovin\\DelfinovinUI.exe",
+    "poptracker": ""
+  },
+  "games": [
+    {
+      "profile": "sm64ex",
+      "slot": "YourSM64Slot",
+      "tracker": true,
+      "controller": "auto",
+      "settings": {
+        "exe": "D:\\Hub\\SM64\\builds\\sm64ap\\build\\us_pc\\sm64.us.f3dex2e.exe",
+        "runtime_path": "D:\\Hub\\SM64\\msys64\\mingw64\\bin",
+        "tracker_exe": "D:\\Hub\\Trackers\\PopTracker-SM64\\poptracker.exe"
+      }
+    },
+    {
+      "profile": "sotn",
+      "slot": "YourSOTNSlot",
+      "tracker": true,
+      "controller": "auto",
+      "settings": {
+        "patch": "D:\\Hub\\SOTN\\P1_YourSOTNSlot_AbCdEfGhIjKlMnOpQrStUv.apsotn",
+        "tracker_exe": "D:\\Hub\\Trackers\\PopTracker-SOTN\\poptracker.exe"
+      }
+    },
+    {
+      "profile": "tboir",
+      "slot": "YourIsaacSlot",
+      "tracker": false,
+      "controller": "pad",
+      "settings": {}
+    },
+    {
+      "profile": "ap_component",
+      "slot": "AnotherSlot",
+      "settings": {"component": "Text Client"}
+    }
+  ]
+}
