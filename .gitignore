@@ -1,0 +1,23 @@
+# Everything a working hub gains that must never be committed:
+# game files, builds, emulators, trackers, patches, saves, logs.
+hub/SM64/msys64/
+hub/SM64/builds/
+hub/SM64/rom/
+hub/SM64/Launcher/
+hub/SM64/Delfinovin/
+hub/SOTN/
+hub/BizHawk/
+hub/Trackers/
+hub/Isaac/
+hub/_logs/
+hub/_backups/
+hub/_downloads/
+*.z64
+*.n64
+*.v64
+*.bin
+*.cue
+*.iso
+*.ap*
+*.dat
+*.tmp

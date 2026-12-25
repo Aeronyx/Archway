@@ -1,0 +1,74 @@
+"""Stand-in for the Archipelago site's room page and room_status API.
+
+Lets you test room-check.ps1's "port moved" and "room asleep" paths without a
+room that is really asleep. It listens on this computer only.
+
+    python mock_site.py LIVE_PORT [DEAD_PORT]
+
+LIVE_PORT  a port on which a real room is answering right now (for the address
+           room-check should end up with)
+DEAD_PORT  a port on which nothing answers (default 38282)
+
+Then point AP_ROOM_URL in a TEST copy of connection.cmd at one of:
+
+    http://127.0.0.1:8765/room/UPxxxxxxxx     site reports LIVE_PORT at once
+    http://127.0.0.1:8765/room/SLEEPxxxxx     site reports DEAD_PORT until the room
+                                              page has been opened and the API polled
+                                              twice, then LIVE_PORT
+    http://127.0.0.1:8765/room/NEVERxxxxx     site always reports DEAD_PORT
+
+and set AP_HOST in that copy to archipelago.gg:DEAD_PORT.
+room-check.ps1 accepts plain http only for localhost / 127.0.0.1.
+"""
+import json
+import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+LIVE_PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 38281
+DEAD_PORT = int(sys.argv[2]) if len(sys.argv) > 2 else 38282
+state = {}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        sys.stdout.write("%s %s\n" % (self.log_date_time_string(), fmt % args))
+        sys.stdout.flush()
+
+    def do_GET(self):
+        parts = self.path.strip("/").split("/")
+        if len(parts) == 2 and parts[0] == "room":
+            # "opening the room page": this is what wakes a room on the real site
+            s = state.setdefault(parts[1], {"woken": False, "polls": 0})
+            s["woken"] = True
+            s["polls"] = 0
+            body = b"<html>room page</html>"
+            ctype = "text/html"
+        elif len(parts) == 3 and parts[0] == "api" and parts[1] == "room_status":
+            rid = parts[2]
+            s = state.setdefault(rid, {"woken": False, "polls": 0})
+            if rid.startswith("UP"):
+                port = LIVE_PORT
+            elif rid.startswith("SLEEP"):
+                if s["woken"]:
+                    s["polls"] += 1
+                port = LIVE_PORT if (s["woken"] and s["polls"] >= 2) else DEAD_PORT
+            else:
+                port = DEAD_PORT
+            # same keys as the real /api/room_status/<room id>
+            body = json.dumps({"downloads": [], "last_activity": "Thu, 01 Jan 2026 00:00:00 GMT",
+                               "last_port": port, "players": [], "timeout": 7200, "tracker": "x"}).encode()
+            ctype = "application/json"
+        else:
+            self.send_response(404)
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+if __name__ == "__main__":
+    print("mock site on http://127.0.0.1:8765  live port %d, dead port %d" % (LIVE_PORT, DEAD_PORT))
+    HTTPServer(("127.0.0.1", 8765), Handler).serve_forever()
