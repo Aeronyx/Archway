@@ -3,34 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#1c1c1e">
+  <meta name="theme-color" content="#121316">
   <title>Archway</title>
   <link rel="icon" href="/icon.svg">
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-  <header id="top">
-    <nav id="tabs" aria-label="Pages">
-      <button type="button" data-page="play" class="on">Play</button>
-      <button type="button" data-page="feed">Feed<span class="count" id="feed-count" hidden></span></button>
-      <button type="button" data-page="log">Log<span class="count" id="log-count" hidden></span></button>
-      <button type="button" data-page="checks">Checks</button>
-      <button type="button" data-page="hints">Hints<span class="count" id="hint-count" hidden></span></button>
-      <button type="button" data-page="yamls">Yamls</button>
-      <button type="button" data-page="settings">Settings</button>
-    </nav>
+  <aside id="side">
     <button type="button" id="room"></button>
-  </header>
+    <nav id="nav" aria-label="Pages"></nav>
+  </aside>
   <main>
-    <section id="page-play"></section>
-    <section id="page-feed" hidden></section>
-    <section id="page-log" hidden></section>
-    <section id="page-checks" hidden></section>
-    <section id="page-hints" hidden></section>
+    <section id="page-game"></section>
+    <section id="page-add" hidden></section>
+    <section id="page-everyone" hidden></section>
     <section id="page-yamls" hidden></section>
     <section id="page-settings" hidden></section>
+    <div id="status" role="status"></div>
   </main>
-  <footer id="status" aria-live="polite"></footer>
   <dialog id="dialog"></dialog>
   <div id="menu" role="menu" hidden></div>
   <div id="stopped" hidden>Archway has stopped. Close this window and start it again.</div>

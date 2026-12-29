@@ -6,10 +6,10 @@ How the launcher in `archway/` is put together, what each part relies on, and ho
 
 A player in a multiworld juggles a room that moves and falls asleep, a client and a tracker per game, and a text client for hints. Archway puts that behind one window:
 
-- **Play**: one row per slot. Play checks the room, finds it again if it moved or fell asleep, opens the tracker if wanted, starts a controller bridge if chosen, and starts the game and its client with the address filled in.
-- **Feed**: who sent what to whom, hints and chat, live, in the colours Archipelago's own clients use.
-- **Hints**: the hints for all of the player's slots in one table, and a box to ask for one, with the item names of that slot's game.
-- **Settings**: the room link, the player's slots, shared tools.
+- **A page per game**: Play, what others want from this slot, what is hinted for it, what it received, its remaining checks by area, its hints and its log. Play checks the room, finds it again if it moved or fell asleep, opens the tracker if wanted, starts a controller bridge if chosen, and starts the game and its client with the address filled in.
+- **Everyone**: every find in the room, all of the player's hints, and the live chat.
+- **Yamls**: the yaml maker.
+- **Settings**: the room link and shared tools.
 
 ## Principles
 
@@ -21,19 +21,25 @@ A player in a multiworld juggles a room that moves and falls asleep, a client an
 6. **Standard library only.** No packages to install, and the same code runs inside Archipelago's bundled Python.
 7. **One window, nothing left behind.** Archway exits a few seconds after its window closes, and its window closes if Archway exits. It never closes a program it did not start.
 8. **Familiar words and colours.** Slots, hints, `!commands`, and the item and player colours players already know.
-9. **A plain page.** See the next section; it is a rule, not a matter of taste left open.
+9. **A quiet page.** See the next section; it is a rule, not a matter of taste left open.
 
-## The page: plain on purpose
+## The page: games first, nothing extra
 
-The first version of the page was a grid of bordered cards with a description, notes and several buttons each, explanatory sentences under every heading, tooltips and pop-up messages. The person it was built for rejected it as cluttered. What replaced it, and should be kept:
+The first version of the page was a grid of bordered cards with descriptions, notes and explanations. The person it was built for rejected it as cluttered, and a plain list replaced it. The present layout (2026-12-29, chosen from three drawings) puts the games down the side and gives each a page. What was learned the first time still holds:
 
-- Lists and tables, not cards. One row per game: name, slot, the two daily choices, Play.
-- No text that explains a control. Labels only. A profile's `hint` appears as the placeholder of an empty box, nowhere else.
-- No tooltips.
-- Everything used rarely sits behind the row's "more" menu: tracker only, launch steps, set up, remove.
-- One status line at the bottom carries every message, progress and error alike.
-- The room is a dot and an address in the corner. Its states are single words: asleep, waking, no answer.
-- One accent colour. Player, item and location colours are Archipelago's and appear only where they carry that meaning.
+- Lists, not boxes inside boxes. The colour comes from the game's picture; everything else stays quiet.
+- No text that explains a control. An empty page may say in one line what to do.
+- Everything used rarely sits behind the "more" menu.
+- One message at the bottom carries every result, progress and error alike.
+- The room is a dot and an address. Its states are single words: asleep, waking, no answer.
+- One accent colour. Player and item colours are Archipelago's, softened a little.
+- A list keeps its scroll position and its open areas when news arrives, and nothing is redrawn under someone who is typing.
+
+Checks are grouped by area from the names alone (`areaOf` in `app.js`), so it works for any game: "(TT) ...", "Blue Cave - ...", "Shrine 17". Names that fit nothing go under "Other".
+
+### Pictures
+
+`art.py` ships no artwork. It shows the covers and wide pictures Steam already keeps on the computer (`appcache/librarycache`), for games in the player's library, found through the Steam number in the setup checklist. A picture the player chooses is copied to `archway-art/` next to the settings file and goes first. Without either, a game gets a colour and its initials.
 
 ## Two ways to run
 
@@ -68,6 +74,7 @@ Starting inside Archipelago takes about three seconds before Archway's own code 
 | `httpd.py` | The local web server for the page |
 | `hub.py` | State, room logic, and every API route |
 | `app.py` | Command line, start-up, one copy at a time, exit when the window is closed |
+| `art.py` | The games' pictures: Steam's, or the player's own |
 | `data/ui/` | The page: plain HTML, CSS and JavaScript, no build step |
 
 ## The page and the hub

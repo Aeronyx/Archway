@@ -171,15 +171,16 @@ class SiteLog:
         return sum(1 for slot in self.items for when, _by in self._seen(slot) if when > self.since)
 
     def rows(self) -> list[dict]:
-        """Everything found so far, newest first. Things first seen together are in order of who found them."""
+        """Everything found so far, newest first. Things first seen together are in order of who found them;
+        "order" is the place of an item among those its receiver got, which the site does tell."""
         for game, checksum in self.checksums.items():
             self.datapackage.has(game, checksum)      # names from disk, for when the site is out of reach
         rows: list[dict[str, Any]] = []
         for slot, received in self.items.items():
             receiver = self._player(int(slot))
-            for (item, location, finder, flags), (when, by) in zip(received, self._seen(slot)):
+            for order, ((item, location, finder, flags), (when, by)) in enumerate(zip(received, self._seen(slot))):
                 who = self._player(finder)
-                rows.append({"time": when, "by": by, "new": bool(self.since and when > self.since), "finder": who[0], "receiver": receiver[0],
+                rows.append({"time": when, "by": by, "order": order, "new": bool(self.since and when > self.since), "finder": who[0], "receiver": receiver[0],
                              "item": self.datapackage.item_name(receiver[1], item),
                              "location": self.datapackage.location_name(who[1], location), "flags": flags})
         rows.sort(key=lambda row: (-row["time"], row["finder"].lower()))

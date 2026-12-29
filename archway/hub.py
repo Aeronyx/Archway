@@ -14,9 +14,10 @@ import pkgutil
 import sys
 import time
 import uuid
+import zlib
 from typing import Any, Optional
 
-from . import __version__, patches, room as roomlib, setup, system, yamls
+from . import __version__, art, patches, room as roomlib, setup, system, yamls
 from .apclient import DataPackage
 from .config import Config, ConfigError
 from .feed import FeedError, FeedService
@@ -77,6 +78,8 @@ class Hub:
         self.sitelog: Optional[SiteLog] = None        # what every player found, for a room with a link
         self._site_lock = asyncio.Lock()
         self._setup: dict[str, Optional[dict]] = {}   # game id -> how far its setup checklist is
+        self.art = art.Art(os.path.join(os.path.dirname(config.path), "archway-art"))
+        self._art: dict[str, dict] = {}               # game id -> where its pictures are, see art.py
         for room in config.rooms:                     # a game that has got a profile of its own since it was added
             for game in room["games"]:
                 if game["profile"] == "ap_ingame":
@@ -167,6 +170,7 @@ class Hub:
             "setup": self._setup.get(game["id"]),
             "settings": game.get("settings", {}),
             "settings_schema": profile.get("settings", {}) if profile else {},
+            "art": self.art_view(game["id"]),
             "tracker": {"kind": "none"},
             "controller": {"value": "", "resolved": "", "options": []},
         }
@@ -346,6 +350,36 @@ class Hub:
         self._open_history()
         await self.feed.load_progress(slot, self.config.room["address"], self.config.room.get("password", ""))
 
+    # ------------------------------------------------------------------ pictures
+    def art_view(self, game_id: str) -> dict:
+        """Which pictures there are. Each is a mark that changes with the picture, or ""."""
+        found = self._art.get(game_id) or {}
+        view: dict[str, Any] = {"own": bool(found.get("own"))}
+        for kind in ("cover", "hero"):
+            path = found.get(kind, "")
+            view[kind] = f"{zlib.crc32(path.encode('utf-8')):x}-{found[kind + '_time']}" if path else ""
+        return view
+
+    async def refresh_art(self, only: str = "") -> None:
+        """Look the pictures up, off the event loop; tell the page if any changed."""
+        def look(name: str, app_ids: list[int], libraries: list[str]) -> dict:
+            found = self.art.find(name, app_ids, libraries)
+            for kind in ("cover", "hero"):
+                try:
+                    found[kind + "_time"] = os.stat(found[kind]).st_mtime_ns if found[kind] else 0
+                except OSError:
+                    found[kind], found[kind + "_time"] = "", 0
+            return found
+
+        before = dict(self._art)
+        libraries = await asyncio.to_thread(setup.steam_libraries)
+        for game in list(self.config.games):
+            if only in ("", game["id"]):
+                profile = self.profiles.get(game.get("profile", ""))
+                self._art[game["id"]] = await asyncio.to_thread(look, self.game_name(game, profile), art.steam_ids(profile), libraries)
+        if self._art != before:
+            self._publish_games()
+
     # ------------------------------------------------------------------ setup checklists
     async def checklist(self, game: dict) -> list[dict]:
         profile = self.profiles.get(game.get("profile", ""))
@@ -358,6 +392,7 @@ class Hub:
         return rows
 
     async def refresh_setup(self) -> None:
+        await self.refresh_art()
         before = dict(self._setup)
         for game in list(self.config.games):
             await self.checklist(game)
@@ -872,7 +907,31 @@ class Hub:
             game = self.config.add_game(profile, slot)
             self._save()
             await self.checklist(game)
+            await self.refresh_art(game["id"])
             self._publish_games()
+            return json_response(self.game_view(game))
+
+        async def game_art(request: Request) -> Response:
+            path = (self._art.get(game_or_404(request)["id"]) or {}).get(request.params[1], "")
+            if not path:
+                raise HttpError(404, "no picture")
+            try:
+                content, kind = await asyncio.to_thread(self.art.read, path)
+            except art.ArtError as exc:
+                raise HttpError(404, "no picture") from exc
+            return Response(content, 200, art.TYPES[kind])
+
+        async def game_art_set(request: Request) -> Response:
+            """{"path": picture} keeps a copy of the player's own picture; "" goes back to Steam's."""
+            game, path = game_or_404(request), str(request.json().get("path", ""))
+            name = self.game_name(game, self.profiles.get(game.get("profile", "")))
+            try:
+                await asyncio.to_thread(self.art.choose, name, path) if path else await asyncio.to_thread(self.art.forget, name)
+            except art.ArtError as exc:
+                raise HttpError(409, str(exc), "file") from exc
+            except OSError as exc:
+                raise HttpError(500, f"Could not change the picture: {exc}") from exc
+            await self.refresh_art()
             return json_response(self.game_view(game))
 
         async def game_remove(request: Request) -> Response:
@@ -1105,6 +1164,8 @@ class Hub:
         server.add("POST", r"/api/games/([a-z0-9\-]+)/options", game_options)
         server.add("POST", r"/api/games/([a-z0-9\-]+)/setup", game_setup)
         server.add("POST", r"/api/games/([a-z0-9\-]+)/play", game_play)
+        server.add("GET", r"/api/games/([a-z0-9\-]+)/art/(cover|hero)", game_art)
+        server.add("POST", r"/api/games/([a-z0-9\-]+)/art", game_art_set)
         server.add("GET", "/api/yaml", yaml_list)
         server.add("GET", r"/api/yaml/options/([a-z0-9_]+)", yaml_options)
         server.add("POST", "/api/yaml/open", yaml_open)

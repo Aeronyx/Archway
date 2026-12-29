@@ -10,7 +10,7 @@ make a yaml, get set up, press Play, watch checks, use hints and see their track
 - **For:** one friend group, on Windows.
 - **Rooms:** hosted on archipelago.gg. One person generates.
 - **Not a focus:** generating, hosting, Linux and Mac.
-- **Look:** plain until everything works. Game art and a library view come later.
+- **Look:** a page per game with its cover, games down the side (built 2026-12-29).
 - **Code:** contributed to github.com/Aeronyx/Archway.
 
 ## How it works for a friend
@@ -121,11 +121,21 @@ Each step is one or more small pull requests, and each leaves Archway working.
 - Any Stable world from the sheet, using what the helper reports.
 - Game art and a library view.
 
+## Next: more games (chosen by the user 2026-12-29)
+
+1. **Yaml maker for every installed world.** `_sandbox/export.json` already holds the options of all 101 worlds, so this needs no new downloads. Keep the nine as they are; pack the rest compressed.
+2. **Full support in small batches.** Per game: profile, setup checklist, tracker pack, launch test against a local room. Same steps as the first nine. The user picks each batch.
+3. **Everything else** keeps the generic profiles (client name, patch file, or connects in the game).
+4. New worlds are not installed in the user's Archipelago until the current multiworld is over.
+
+Later, not decided: Archway fetching downloads itself, Windows notifications, contributing to Aeronyx/Archway. Their own notes ask for a plain page, so show them the new look before offering it.
+
 ## Decided
 
 - Replacing the Archipelago launcher is not a goal. Working alongside it is fine; easier play is what matters.
 - Skul uses Jeffdev-SkulAPMod 1.0.0 with BepInExPack_Skul 5.4.2100, the Thunderstore defaults (found on the user's PC, enabled).
 - Monster Sanctuary stays on Gtaray's 1.3.7, which is what the user has installed.
+- Pictures come from Steam's own cache or from the player; no artwork is shipped with Archway or put in the repository.
 - No automatic version matching (checked 2026-12-29). The website runs whatever was generated, so versions only matter on each player's PC, and most games check that themselves: SOTN refuses to patch, the CrossCode mod refuses a newer world, the Isaac client and mod compare versions. Stardew's 7.x rule is in its setup checklist. Three multiworlds (24 slots) and 15 logs on the user's PC show no version error. Reconsider if a friend runs into one.
 - Archipelago stays on 0.6.7 until the current multiworld ends. Until then nothing in its folder, or in the user's KH2, Monster Sanctuary and Skul installs, is changed. All tests run on a separate copy.
 
