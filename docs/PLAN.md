@@ -126,6 +126,7 @@ Each step is one or more small pull requests, and each leaves Archway working.
 - Replacing the Archipelago launcher is not a goal. Working alongside it is fine; easier play is what matters.
 - Skul uses Jeffdev-SkulAPMod 1.0.0 with BepInExPack_Skul 5.4.2100, the Thunderstore defaults (found on the user's PC, enabled).
 - Monster Sanctuary stays on Gtaray's 1.3.7, which is what the user has installed.
+- No automatic version matching (checked 2026-12-29). The website runs whatever was generated, so versions only matter on each player's PC, and most games check that themselves: SOTN refuses to patch, the CrossCode mod refuses a newer world, the Isaac client and mod compare versions. Stardew's 7.x rule is in its setup checklist. Three multiworlds (24 slots) and 15 logs on the user's PC show no version error. Reconsider if a friend runs into one.
 - Archipelago stays on 0.6.7 until the current multiworld ends. Until then nothing in its folder, or in the user's KH2, Monster Sanctuary and Skul installs, is changed. All tests run on a separate copy.
 
 ## Test results, 2026-12-29 (on a copy of Archipelago 0.6.7, in _sandbox, which must stay out of the repo)
