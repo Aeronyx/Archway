@@ -212,6 +212,34 @@ class RoomHub(Sandbox, unittest.IsolatedAsyncioTestCase):
             plan = hub.launcher.plan(hub.config.games[0], "archipelago.gg:5", "pw")
         self.assertEqual(plan.actions[-1].args, [patch, "--", "--connect", "archipelago.gg:5", "--password", "pw"])
 
+    async def test_trackers_get_their_pack_layout_and_slot(self) -> None:
+        exe = self.file("pop", "poptracker.exe")[1]
+        patch = self.file("P.apmp1")[1]
+        hub = self.hub(room={"address": "h:1"}, tools={"poptracker": exe}, games=[
+            {"profile": "monster_sanctuary", "slot": "Me", "settings": {"game_exe": exe, "tracker_layout": "var_itemsonly"}},
+            {"profile": "crosscode", "slot": "CC", "settings": {"tracker_layout": "gone"}},              # the game itself is not set up
+            {"profile": "metroidprime", "slot": "MP", "settings": {"patch": patch}}])
+        wanted = [("monster_sanctuary_ap", "var_itemsonly", "Me"), ("crosscode_maptracker_lurch9229", "1_map_tracker", "CC"),
+                  ("MetroidPrime-Archipelago-lilDavid", "standard", "MP")]
+        with mock.patch.object(system, "window_open", lambda _t: False):
+            for game, (pack, layout, slot) in zip(hub.config.games, wanted):
+                plan = hub.launcher.plan(game, "h:1", tracker_only=True)
+                self.assertEqual(plan.problems, [])
+                self.assertEqual(plan.actions[0].args, ["--load-pack", pack, "--pack-variant", layout, "--ap-host", "h:1", "--ap-slot", slot])
+
+    async def test_a_tracker_left_open_on_another_room_is_pointed_out(self) -> None:
+        exe = self.file("pop", "poptracker.exe")[1]
+        hub = self.hub(tools={"poptracker": exe}, games=[{"profile": "monster_sanctuary", "slot": "Me", "settings": {"game_exe": exe}}])
+        game = hub.config.games[0]
+        with mock.patch.object(system, "window_open", lambda _t: False):
+            plan = hub.launcher.plan(game, "h:1", tracker_only=True)
+        with mock.patch.object(system, "start", lambda *_a, **_k: mock.Mock(poll=lambda: None)):
+            await hub.launcher.execute(plan)
+        with mock.patch.object(system, "window_open", lambda _t: True):
+            self.assertEqual(hub.launcher.plan(game, "h:1", tracker_only=True).warnings, [])
+            moved = hub.launcher.plan(game, "h:2", tracker_only=True)
+        self.assertEqual((moved.actions[0].skip, len(moved.warnings)), ("already open", 1))
+
     async def test_two_clients_never_share_one_filled_in_address(self) -> None:
         hub = self.hub(room={"address": "h:1"}, games=[
             {"profile": "ap_component", "slot": slot, "settings": {"component": "Text Client"}} for slot in ("One", "Two")])

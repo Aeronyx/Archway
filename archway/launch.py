@@ -185,6 +185,7 @@ class Launcher:
         self.sessions: dict[str, Session] = {}
         self._bridge: Optional[object] = None          # the bridge process, if Archway started it
         self._tasks: set = set()
+        self._trackers: dict[str, tuple] = {}          # window title -> (process, arguments) of trackers started here
         self._prefill_lock = asyncio.Lock()
         self._prefilled = float("-inf")                # when a client was last started on a filled-in address
 
@@ -199,8 +200,11 @@ class Launcher:
             "slot": game["slot"], "address": address, "host": host, "port": str(port or ""),
             "password": password, "ap_dir": self.ap_dir, "ap_launcher": self.ap_launcher,
         }
-        for name in profile.get("settings", {}):
-            values[name] = str(game.get("settings", {}).get(name) or "")
+        for name, spec in profile.get("settings", {}).items():
+            value = str(game.get("settings", {}).get(name) or "")
+            if spec.get("kind") == "choice" and value not in spec.get("choices", {}):
+                value = str(spec.get("default", ""))
+            values[name] = value
         return values
 
     def controller_options(self, profile: dict) -> list[dict]:
@@ -266,13 +270,16 @@ class Launcher:
         title = tracker.get("window_title", "")
         if title and system.window_open(title):
             action.skip = "already open"
+            process, before = self._trackers.get(title, (None, args))
+            if before != args and process.poll() is None:
+                warnings.append("The open tracker still shows another room or slot. Close it, then choose Tracker only")
         return action
 
     def plan(self, game: dict, address: str, password: str = "", *,
              adapter_present: Optional[bool] = None, tracker_only: bool = False) -> Plan:
         plan = Plan(game_id=game["id"], address=address)
         profile = self.profiles.get(game.get("profile", ""))
-        plan.problems = self.problems(game, profile)
+        plan.problems = [] if tracker_only and profile else self.problems(game, profile)   # a tracker does not need the game
         if profile is None:
             return plan
         if not split_address(address):
@@ -344,6 +351,9 @@ class Launcher:
             plan.problems.append(str(exc))
         return plan
 
+    def _profile_of(self, game_id: str) -> str:
+        return next((g["profile"] for room in self.config.rooms for g in room["games"] if g["id"] == game_id), "")
+
     # ------------------------------------------------------------------ carrying a plan out
     async def execute(self, plan: Plan, progress: Optional[Callable[[str], None]] = None) -> Session:
         """Carry a plan out. progress, if given, is told what is happening, one short line at a time."""
@@ -373,7 +383,9 @@ class Launcher:
                          else PROGRESS_TEXT.get(action.kind, action.kind))
             try:
                 if action.kind == "tracker":
-                    system.start(action.exe, action.args, action.cwd)
+                    process = system.start(action.exe, action.args, action.cwd)
+                    title = (self.profiles.get(self._profile_of(plan.game_id)) or {}).get("tracker", {}).get("window_title", "")
+                    self._trackers[title] = (process, action.args)
                 elif action.kind == "bridge":
                     self._bridge = system.start(action.exe, action.args, action.cwd)
                     await asyncio.sleep(BRIDGE_SETTLE_SECONDS)

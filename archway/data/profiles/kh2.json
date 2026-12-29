@@ -22,8 +22,18 @@
     },
     "tracker_exe": {
       "label": "PopTracker",
+      "hint": "only if this game needs its own copy",
       "kind": "file",
       "pattern": "*.exe"
+    },
+    "tracker_layout": {
+      "label": "Tracker layout",
+      "kind": "choice",
+      "choices": {
+        "map_vertical": "Map, vertical",
+        "map_horizontal": "Map, horizontal"
+      },
+      "default": "map_vertical"
     }
   },
   "address": {
@@ -54,7 +64,8 @@
   "tracker": {
     "kind": "poptracker",
     "pack": "kingdom hearts 2_ap",
-    "variant": "map_vertical"
+    "variant": "{tracker_layout}",
+    "window_title": "PopTracker - Kingdom Hearts 2"
   },
   "after": "Build and run in Mod Manager, load into the Garden of Assemblage, then press Connect in the KH2 Client"
 }

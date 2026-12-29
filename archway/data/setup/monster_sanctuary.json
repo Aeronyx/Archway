@@ -36,7 +36,7 @@
       "tool": "poptracker"
     },
     "optional": true,
-    "note": "Open it yourself for this game.",
+    "note": "Unzip it, then choose poptracker.exe.",
     "link": "https://github.com/black-sliver/PopTracker/releases/latest"
   },
   {

@@ -157,11 +157,11 @@ class SetupHub(Finding, unittest.IsolatedAsyncioTestCase):
 
         status, body = await post(port, "/api/games/me/setup", {})
         items = {item["id"]: item for item in body["items"]}
-        self.assertEqual((status, body["game"]["setup"]), (200, {"done": 1, "total": 3}))
+        self.assertEqual((status, body["game"]["setup"]), (200, {"done": 1, "total": 3, "tracker": False}))
         await post(port, "/api/games/me/options", {"settings": {"game_exe": items["start"]["use"]}})
         self.assertEqual(os.path.normpath(hub.config.games[0]["settings"]["game_exe"]), os.path.normpath(exe))
         _status, body = await post(port, "/api/games/me/setup", {"tick": "mod", "on": True})
-        self.assertEqual(body["game"]["setup"], {"done": 3, "total": 3})
+        self.assertEqual(body["game"]["setup"], {"done": 3, "total": 3, "tracker": False})
         await post(port, "/api/games/me/setup", {"tick": "no such item", "on": True})
         self.assertEqual(hub.config.data["ticked"], {"monster_sanctuary": ["mod"]})
 
@@ -171,7 +171,7 @@ class SetupHub(Finding, unittest.IsolatedAsyncioTestCase):
         game = hub.config.add_game("monster_sanctuary", "Me", "Monster Sanctuary")
         self.assertEqual((os.path.normpath(game["settings"]["game_exe"]), "patch" in game["settings"]), (os.path.normpath(exe), False))
         await hub.refresh_setup()
-        self.assertEqual(hub.game_view(game)["setup"], {"done": 3, "total": 3})
+        self.assertEqual(hub.game_view(game)["setup"], {"done": 3, "total": 3, "tracker": False})
 
 
 if __name__ == "__main__":

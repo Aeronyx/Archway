@@ -236,4 +236,5 @@ class Checker:
 
 def count(rows: list[dict]) -> Optional[dict]:
     needed = [row for row in rows if not row["optional"]]
-    return {"done": sum(row["done"] for row in needed), "total": len(needed)} if rows else None
+    tracker = [row["done"] for row in rows if row["id"] in ("poptracker", "pack")]
+    return {"done": sum(row["done"] for row in needed), "total": len(needed), "tracker": all(tracker)} if rows else None

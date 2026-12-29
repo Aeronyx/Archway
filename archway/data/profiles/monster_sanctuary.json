@@ -13,6 +13,21 @@
       "kind": "file",
       "pattern": "*.exe",
       "required": true
+    },
+    "tracker_exe": {
+      "label": "PopTracker",
+      "hint": "only if this game needs its own copy",
+      "kind": "file",
+      "pattern": "*.exe"
+    },
+    "tracker_layout": {
+      "label": "Tracker layout",
+      "kind": "choice",
+      "choices": {
+        "standard": "Map",
+        "var_itemsonly": "Items only"
+      },
+      "default": "standard"
     }
   },
   "address": {
@@ -33,5 +48,11 @@
       "label": "Keyboard / controller"
     }
   },
-  "after": "Enter the address and slot name in the game"
+  "after": "Enter the address and slot name in the game",
+  "tracker": {
+    "kind": "poptracker",
+    "pack": "monster_sanctuary_ap",
+    "variant": "{tracker_layout}",
+    "window_title": "PopTracker - Monster Sanctuary"
+  }
 }

@@ -256,4 +256,12 @@ Against a local `ArchipelagoServer` (`--host 127.0.0.1`), from a copy of Archipe
 - KH2 Client and Metroid Prime Client joined the room. SOTN and Isaac opened the right client with the right address, and stop there without the disc or the game.
 - The file picker of a first start blocks the client long enough for its own connection attempt to time out. Pressing Connect afterwards works.
 - Clients share one saved address, so prefilled ones are started at least 15 seconds apart.
-- Not tested: the real games, and trackers.
+- Not tested: the real games.
+
+## Trackers
+
+- Six games have a PopTracker pack: SM64, SOTN, KH2, Monster Sanctuary, CrossCode and Metroid Prime. All six opened from Archway.exe against the local room, joined as the right slot and showed their map (PopTracker 0.36.0).
+- The window title is `PopTracker - <game_name>-<variant name>`, with `game_name` from the pack's manifest, not the pack's own name.
+- A setting of kind `choice` holds the layout (the pack's variant). An unknown value falls back to the default.
+- "Tracker only" works before the game itself is set up.
+- One PopTracker can serve all games; several windows share its settings file, so they remember one window position between them.

@@ -13,6 +13,24 @@
       "kind": "file",
       "pattern": "*.exe",
       "required": true
+    },
+    "tracker_exe": {
+      "label": "PopTracker",
+      "hint": "only if this game needs its own copy",
+      "kind": "file",
+      "pattern": "*.exe"
+    },
+    "tracker_layout": {
+      "label": "Tracker layout",
+      "kind": "choice",
+      "choices": {
+        "1_map_tracker": "Map",
+        "2_alt_tracker": "Map, settings at the side",
+        "3_no_setting_tracker": "Map, no settings",
+        "4_items_only": "Items only",
+        "5_world_map": "World map"
+      },
+      "default": "1_map_tracker"
     }
   },
   "address": {
@@ -33,5 +51,11 @@
       "label": "Keyboard / controller"
     }
   },
-  "after": "Enter the address and slot name in the game"
+  "after": "Enter the address and slot name in the game",
+  "tracker": {
+    "kind": "poptracker",
+    "pack": "crosscode_maptracker_lurch9229",
+    "variant": "{tracker_layout}",
+    "window_title": "PopTracker - CrossCode"
+  }
 }

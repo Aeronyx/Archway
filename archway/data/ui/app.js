@@ -387,7 +387,9 @@ function gameRow(game) {
     if (game.setup && game.setup.done < game.setup.total) {
       controls.push(h('button', { class: 'link', type: 'button', onclick: () => checklistDialog(game) }, `Setup: ${game.setup.done} of ${game.setup.total}`));
     }
-    if (game.tracker.kind === 'poptracker') {
+    if (game.tracker.kind === 'poptracker' && game.setup && !game.setup.tracker) {
+      controls.push(h('button', { class: 'link', type: 'button', onclick: () => checklistDialog(game) }, 'Set up tracker'));
+    } else if (game.tracker.kind === 'poptracker') {
       controls.push(h('label', { class: 'check' },
         h('input', { type: 'checkbox', checked: game.tracker.enabled, onchange: (event) => setOption(game, { tracker: event.target.checked }) }),
         'Tracker'));
@@ -408,7 +410,7 @@ function gameRow(game) {
       game.running && game.after ? h('div', { class: 'next' }, game.after) : null),
     controls,
     h('button', { class: 'more', type: 'button', 'aria-label': 'More', onclick: (event) => openMenu(event.currentTarget, [
-      game.tracker.kind === 'poptracker' ? ['Tracker only', () => play(game, { tracker_only: true })] : null,
+      game.tracker.kind === 'poptracker' && (!game.setup || game.setup.tracker) ? ['Tracker only', () => play(game, { tracker_only: true })] : null,
       game.running ? ['Start again', () => play(game, { again: true })] : null,
       game.takes_file && S.state.room.url ? ['Get file again', () => attempt(() => api('POST', `/api/games/${game.id}/fetch`), 'File downloaded')] : null,
       game.takes_file && game.settings.patch ? ['Show file', () => attempt(() => api('POST', `/api/games/${game.id}/folder`))] : null,
@@ -432,7 +434,9 @@ async function copy(text, what) {
 async function play(game, options) {
   if (!options.tracker_only) { S.busy[game.id] = true; renderPlay(); }
   try {
-    await api('POST', `/api/games/${game.id}/play`, options);
+    const { plan } = await api('POST', `/api/games/${game.id}/play`, options);
+    const warning = (game.tracker.kind !== 'poptracker' || !game.setup || game.setup.tracker) && plan.warnings[0];
+    if (warning) { say(warning, true); return; }
     say(options.tracker_only ? 'Tracker opened' : `${game.name} started${game.after ? `. ${game.after}` : ''}`);
   } catch (error) {
     if (error.code === 'room') roomDialog(error.message); else say(error.message, true);
@@ -511,6 +515,10 @@ function setupDialog(game) {
   const clients = app.clients || [];
   const names = Object.keys(game.settings_schema);
   const fields = Object.entries(game.settings_schema).map(([name, spec]) => {
+    if (spec.kind === 'choice') {
+      return h('label', { class: 'field' }, h('span', {}, spec.label), h('select', { name, value: game.settings[name] || spec.default },
+        Object.entries(spec.choices).map(([id, text]) => h('option', { value: id }, text))));
+    }
     const input = h('input', { type: 'text', name, class: 'grow', value: game.settings[name] || '', placeholder: spec.hint || '',
       spellcheck: 'false', list: spec.suggest === 'clients' && clients.length ? 'client-names' : null });
     const browse = ['file', 'folder'].includes(spec.kind) && app.can_browse ? h('button', { type: 'button', onclick: async () => {

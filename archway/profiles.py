@@ -7,7 +7,7 @@ support for a game should mean writing a profile, not code.
     id, name, about      identification; "about" is one line for whoever reads the profile
     ap_games             Archipelago game names this profile fits (used when adding a slot)
     settings             the paths or values the profile needs from the player; each has a label, a
-                         kind (file, folder or text; one called "patch" is filled in by
+                         kind (file, folder, text, or choice with "choices" and a "default"; one called "patch" is filled in by
                          downloading the slot's file from the room), and may have: required, hint (shown as the
                          empty box's placeholder), pattern (file names the Browse dialog offers,
                          e.g. "*.exe"), suggest ("clients": offer the installed Archipelago clients)
