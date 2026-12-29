@@ -28,6 +28,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 LIVE_PORT = 38281           # set from the command line below; the tests set these directly
 DEAD_PORT = 38282
 PLAYERS = []                # [[slot name, game], ...] as the real site lists a room's slots
+TRACKER = {}                # what /api/tracker, /api/static_tracker, /api/datapackage and /generic_tracker answer, by path
 FILES = {}                  # slot number -> (file name, content) of the slots that have a patch file
 state = {}
 
@@ -54,6 +55,10 @@ class Handler(BaseHTTPRequestHandler):
                 for n, (name, game) in enumerate(PLAYERS, 1))
             body = ("<html><table><tbody>%s</tbody></table></html>" % rows).encode()
             ctype = "text/html"
+        elif self.path in TRACKER:
+            answer = TRACKER[self.path]
+            body = (answer if isinstance(answer, str) else json.dumps(answer)).encode()
+            ctype = "text/html" if isinstance(answer, str) else "application/json"
         elif len(parts) == 3 and parts[0] == "dl_patch" and int(parts[2]) - 1000 in FILES:
             name, body = FILES[int(parts[2]) - 1000]
             self.send_response(200)

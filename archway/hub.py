@@ -20,9 +20,11 @@ from . import __version__, patches, room as roomlib, setup, system, yamls
 from .apclient import DataPackage
 from .config import Config, ConfigError
 from .feed import FeedError, FeedService
+from .history import History
 from .httpd import EventStream, HttpError, HttpServer, Request, Response, json_response
 from .launch import LaunchError, Launcher, expand, set_patch_server
 from .profiles import Profiles
+from .sitelog import SiteLog
 
 log = logging.getLogger("archway")
 
@@ -33,6 +35,8 @@ UI_FILES = {
     "/icon.svg": ("icon.svg", "image/svg+xml"),
 }
 ROOM_FRESH_SECONDS = 20.0
+SITE_SECONDS = 120.0                # how often the site's tracker is read while the page is open
+SITE_FRESH_SECONDS = 60.0          # the site renews it once a minute: asking more often gives the same
 ROOM_OK = (roomlib.OK, roomlib.OK_UNVERIFIED)
 SHORTCUT_ABOUT = "One window for your Archipelago multiworld"
 
@@ -70,11 +74,14 @@ class Hub:
         self._stranger = ""                           # last address refused as another multiworld's
         self._clients: Optional[list[str]] = None
         self._book: Optional[yamls.OptionBook] = None # the options for the yaml maker, read when first needed
+        self.sitelog: Optional[SiteLog] = None        # what every player found, for a room with a link
+        self._site_lock = asyncio.Lock()
         self._setup: dict[str, Optional[dict]] = {}   # game id -> how far its setup checklist is
         for room in config.rooms:                     # a game that has got a profile of its own since it was added
             for game in room["games"]:
                 if game["profile"] == "ap_ingame":
                     game["profile"] = profiles.match(game["ap_game"]) or "ap_ingame"
+        self._open_history()
 
     # ------------------------------------------------------------------ small helpers
     @staticmethod
@@ -205,6 +212,8 @@ class Hub:
             "entries": list(self.feed.entries)[-250:],
             "hints": self.feed.hints,
             "items": self.feed.items,
+            "progress": self.feed.progress_view(),
+            "site": self.site_view(),
             "settings": {"feed": self.config.data["feed"], "tools": self.config.tools},
         }
 
@@ -276,6 +285,66 @@ class Hub:
         except OSError as exc:
             raise HttpError(500, f"Could not save the yaml: {exc}") from exc
         return {"path": path, "file": file}
+
+    # ------------------------------------------------------------------ history
+    def _open_history(self) -> None:
+        """The history belongs to the multiworld, known by its seed. Without one there is nothing to keep yet."""
+        seed = self.config.room.get("seed", "")
+        if seed:
+            history = History(os.path.join(os.path.dirname(self.config.path), "archway-history"), seed)
+            self.feed.open_history(history)
+            if not self.sitelog or self.sitelog.history.name != history.name:
+                self.sitelog = SiteLog(history, self.datapackage)
+
+    # ------------------------------------------------------------------ the site's trackers
+    def site_view(self) -> dict:
+        urls = roomlib.parse_room_url(self.config.room.get("url", ""))
+        if not self.sitelog or not urls:
+            return {"multiworld": "", "slots": {}, "new": 0, "checked": 0, "since": 0}
+        return {**self.sitelog.links(urls), "new": self.sitelog.new_count(), "checked": self.sitelog.checked, "since": self.sitelog.since}
+
+    async def refresh_site(self) -> bool:
+        """Read the site's public tracker, unless that was just done. Logs nobody in and does not wake the room."""
+        urls = roomlib.parse_room_url(self.config.room.get("url", ""))
+        self._open_history()
+        sitelog = self.sitelog
+        if not urls or not sitelog:
+            return False
+        async with self._site_lock:
+            if sitelog.done and time.time() - sitelog.checked < SITE_FRESH_SECONDS:
+                return True
+            answered = await sitelog.refresh(urls)
+        if sitelog is not self.sitelog:                # another room is being shown by now
+            return False
+        if answered:
+            for name in self.config.slot_names():
+                self.feed.found(name, sitelog.found_names(name))
+            try:
+                self.feed.set_hints({name: sitelog.hints(name) for name in self.config.slot_names() if sitelog.number(name)})
+            except (ValueError, TypeError) as exc:
+                log.info("the site's hints could not be read: %s", exc)
+        self.publish("site", {"site": self.site_view()})
+        return answered
+
+    async def _follow_site(self) -> None:
+        while not self.stop.is_set():
+            if self.subscribers or not self.had_subscriber:
+                await self.refresh_site()
+            await asyncio.sleep(SITE_SECONDS)
+
+    async def load_checks(self, slot: str) -> None:
+        """A slot's found and remaining locations: from the site, or by logging the slot in where there is no site."""
+        urls = roomlib.parse_room_url(self.config.room.get("url", ""))
+        if urls and await self.refresh_site() and self.sitelog:
+            sitelog = self.sitelog
+            lists = await sitelog.locations(urls, slot)
+            if lists and sitelog is self.sitelog:
+                self.feed.set_progress(slot, sitelog.players[sitelog.number(slot) - 1][1], *lists)
+                self.feed.found(slot, sitelog.found_names(slot))
+                return
+        await self.ensure_room()
+        self._open_history()
+        await self.feed.load_progress(slot, self.config.room["address"], self.config.room.get("password", ""))
 
     # ------------------------------------------------------------------ setup checklists
     async def checklist(self, game: dict) -> list[dict]:
@@ -449,10 +518,13 @@ class Hub:
         await self.feed.forget()
         self.config.data["active"] = room["id"]
         self._stranger = ""
+        self.sitelog = None
+        self._open_history()
         self.room.update({"state": "unknown", "detail": "", "checked_at": 0.0, "busy": False})
         self._save()
         self.publish("hello", {"state": self.snapshot()})
         self._spawn(self.refresh_setup())
+        self._spawn(self.refresh_site())
 
     async def room_activate(self, room_id: str) -> dict:
         room = self.config.find_room(room_id)
@@ -631,6 +703,7 @@ class Hub:
         """First look at the world. The room is only probed, never woken, until the player wants to play."""
         self._spawn(self.refresh_devices())
         self._spawn(self.refresh_setup())
+        self._spawn(self._follow_site())
         if self.config.room.get("address") or self.config.room.get("url"):
             self._spawn(self.room_check(find=False))
         if self.config.data["feed"].get("auto_connect") and self.config.games:
@@ -669,6 +742,7 @@ class Hub:
         if not names:
             raise HttpError(409, "Add a slot first.", "setup")
         await self.ensure_room()
+        self._open_history()
         try:
             await self.feed.connect(self.config.room["address"], self.config.room.get("password", ""), names)
         except FeedError as exc:
@@ -938,6 +1012,41 @@ class Hub:
                 raise HttpError(400, "Name the item.", "input")
             return json_response(await self.feed_say(str(body.get("slot", "")), f"!hint {item}"))
 
+        async def checks(request: Request) -> Response:
+            """Found and remaining locations of one slot, as last known."""
+            slot = request.query.get("slot", "")
+            known = self.feed.progress.get(slot) if slot in self.config.slot_names() else None
+            return json_response(known or {"found": [], "left": [], "time": 0, "game": ""})
+
+        async def checks_load(request: Request) -> Response:
+            slot = str(request.json().get("slot", ""))
+            if slot not in self.config.slot_names():
+                raise HttpError(400, "That is not one of your slots.", "input")
+            try:
+                await self.load_checks(slot)
+            except FeedError as exc:
+                raise HttpError(409, str(exc), "feed") from exc
+            return json_response({"loaded": slot})
+
+        async def site_log(_request: Request) -> Response:
+            """What every player found so far, newest first."""
+            rows = await asyncio.to_thread(self.sitelog.rows) if self.sitelog else []
+            return json_response({"rows": rows, "site": self.site_view()})
+
+        async def site_refresh(_request: Request) -> Response:
+            return json_response({"answered": await self.refresh_site()})
+
+        async def site_read(_request: Request) -> Response:
+            if self.sitelog:
+                self.sitelog.since = self.sitelog.checked
+            self.publish("site", {"site": self.site_view()})
+            return json_response({"site": self.site_view()})
+
+        async def history_all(_request: Request) -> Response:
+            history = self.feed.history
+            entries = await asyncio.to_thread(history.entries, 5000) if history else list(self.feed.entries)
+            return json_response({"entries": entries})
+
         async def item_names(request: Request) -> Response:
             return json_response({"items": self.feed.item_names(request.query.get("slot", ""))})
 
@@ -1009,6 +1118,12 @@ class Hub:
         server.add("POST", "/api/feed/say", feed_say)
         server.add("POST", "/api/hints/request", hint_request)
         server.add("GET", "/api/items", item_names)
+        server.add("GET", "/api/checks", checks)
+        server.add("POST", "/api/checks/load", checks_load)
+        server.add("GET", "/api/history", history_all)
+        server.add("GET", "/api/log", site_log)
+        server.add("POST", "/api/log/refresh", site_refresh)
+        server.add("POST", "/api/log/read", site_read)
         server.add("POST", "/api/settings", settings_set)
         server.add("GET", "/api/config", config_get)
         server.add("POST", "/api/config", config_set)

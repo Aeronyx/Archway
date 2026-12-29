@@ -73,7 +73,9 @@ if (query.get('t')) {
 const S = {
   state: null, page: 'play', entries: [], unread: 0, feedFilter: 'all', showFound: false,
   busy: {}, dirty: {}, players: null, picked: new Set(), playersAsked: false, picking: false,
-  hintSlot: '', saySlot: '', itemNames: {}, rawConfig: null, menuAnchor: null, roomNote: null, feedState: '',
+  hintSlot: '', saySlot: '', itemNames: {}, rawConfig: null, allHistory: false,
+  checkSlot: '', checks: null, checksShow: 'left', checksFind: '',
+  log: null, logWho: '', logFind: '', logNew: false, menuAnchor: null, roomNote: null, feedState: '',
 };
 const $ = (id) => document.getElementById(id);
 
@@ -206,11 +208,14 @@ function handle(message) {
   const st = S.state;
   if (message.type === 'hello') {
     if (S.state && S.state.room.id !== message.state.room.id) {      // another room: nothing carries over
-      Object.assign(S, { players: null, picked: new Set(), playersAsked: false, picking: false, unread: 0, hintSlot: '', saySlot: '', itemNames: {} });
+      Object.assign(S, { players: null, picked: new Set(), playersAsked: false, picking: false, unread: 0, hintSlot: '', saySlot: '', itemNames: {}, allHistory: false, checkSlot: '', checks: null, log: null, logWho: '', logFind: '', logNew: false });
     }
     S.state = message.state;
     S.entries = message.state.entries || [];
+    S.allHistory = false;
     renderAll();
+    if (S.page === 'checks') openChecks();
+    if (S.page === 'log') openLog();
     return;
   }
   if (!st) return;
@@ -237,10 +242,20 @@ function handle(message) {
     }
     case 'feed_entry':
       S.entries.push(message.entry);
-      if (S.entries.length > 400) S.entries.shift();
+      if (S.entries.length > 400 && !S.allHistory) S.entries.shift();
       addEntry(message.entry);
       break;
-    case 'hints': st.hints = message.hints; renderHints(); renderCounts(); break;
+    case 'site':
+      st.site = message.site;
+      renderCounts(); renderChecks();
+      if (S.page === 'log') loadLog();
+      break;
+    case 'progress':
+      st.progress = message.progress;
+      renderPlay();
+      if (S.page === 'checks') { if (message.slot === S.checkSlot) loadChecks(); else renderChecks(); }
+      break;
+    case 'hints': st.hints = message.hints; if (S.page === 'checks') renderChecks(); renderHints(); renderCounts(); break;
     case 'items': st.items = message.items; if (S.feedFilter === 'received') renderFeed(); break;
     case 'settings': st.settings = message.settings; renderSettings(); break;
     case 'toast': say(message.text, message.level !== 'info'); break;
@@ -249,18 +264,20 @@ function handle(message) {
 }
 
 function renderAll() {
-  renderRoom(); renderPlay(); renderFeed(); renderHints(); renderSettings(); renderCounts();
+  renderRoom(); renderPlay(); renderFeed(); renderChecks(); renderHints(); renderSettings(); renderCounts();
 }
 
 // ---------------------------------------------------------------- tabs
 function show(page) {
   S.page = page;
   closeMenu();
-  for (const name of ['play', 'feed', 'hints', 'yamls', 'settings']) $('page-' + name).hidden = name !== page;
+  for (const name of ['play', 'feed', 'log', 'checks', 'hints', 'yamls', 'settings']) $('page-' + name).hidden = name !== page;
   for (const button of $('tabs').querySelectorAll('button')) button.classList.toggle('on', button.dataset.page === page);
   if (page === 'feed') { S.unread = 0; scrollFeed(true); }
   if (page !== 'play') S.picking = false;
   if (page === 'yamls' && !Y.edit) loadYamls();
+  if (page === 'checks') openChecks();
+  if (page === 'log') openLog();
   renderCounts();
 }
 $('tabs').addEventListener('click', (event) => {
@@ -272,6 +289,8 @@ function renderCounts() {
   $('feed-count').hidden = !S.unread;
   $('feed-count').textContent = S.unread > 99 ? '99+' : S.unread;
   const open = allHints().filter((hint) => !hint.found).length;
+  $('log-count').hidden = !S.state.site.new;
+  $('log-count').textContent = S.state.site.new > 99 ? '99+' : S.state.site.new;
   $('hint-count').hidden = !open;
   $('hint-count').textContent = open;
 }
@@ -406,10 +425,12 @@ function gameRow(game) {
     : h('button', { class: 'primary', type: 'button', disabled: !!starting || game.running, onclick: () => play(game, {}) },
       starting ? 'Starting\u2026' : game.running ? 'Running' : 'Play');
   return h('div', { class: 'game' },
-    h('div', { class: 'who' }, h('div', { class: 'name' }, game.name), h('div', { class: 'slot' }, game.slot),
+    h('div', { class: 'who' }, h('div', { class: 'name' }, game.name), h('div', { class: 'slot' }, game.slot, progressText(game.slot)),
       game.running && game.after ? h('div', { class: 'next' }, game.after) : null),
     controls,
     h('button', { class: 'more', type: 'button', 'aria-label': 'More', onclick: (event) => openMenu(event.currentTarget, [
+      S.state.site.slots[game.slot] ? ['Web tracker', () => openLink(S.state.site.slots[game.slot])] : null,
+      S.state.site.multiworld ? ['Multiworld tracker', () => openLink(S.state.site.multiworld)] : null,
       game.tracker.kind === 'poptracker' && (!game.setup || game.setup.tracker) ? ['Tracker only', () => play(game, { tracker_only: true })] : null,
       game.running ? ['Start again', () => play(game, { again: true })] : null,
       game.takes_file && S.state.room.url ? ['Get file again', () => attempt(() => api('POST', `/api/games/${game.id}/fetch`), 'File downloaded')] : null,
@@ -420,6 +441,13 @@ function gameRow(game) {
       ['Remove', () => removeGame(game)],
     ]) }, '\u22ef'),
     main);
+}
+
+function openLink(url) { window.open(url, '_blank', 'noopener,noreferrer'); }
+
+function progressText(slot) {
+  const known = S.state.progress[slot];
+  return known ? `, ${known.found} of ${known.total} checks` : '';
 }
 
 async function copy(text, what) {
@@ -668,9 +696,25 @@ function partNode(part) {
   return part.text;
 }
 
+// The time, with the day in front if that was not today.
+function clock(seconds) {
+  const date = new Date(seconds * 1000);
+  const time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return date.toDateString() === new Date().toDateString() ? time : `${date.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${time}`;
+}
+
+async function showHistory() {
+  const result = await attempt(() => api('GET', '/api/history'));
+  if (!result) return;
+  S.entries = result.entries;
+  S.allHistory = true;
+  renderFeed();
+  $('feed-log').scrollTop = 0;
+}
+
 function entryLine(entry) {
   const quiet = ['Join', 'Part', 'Tutorial', 'TagsChanged'].includes(entry.type);
-  const when = new Date(entry.time * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const when = clock(entry.time);
   return h('div', { class: 'line' + (entry.mine ? ' mine' : '') + (quiet ? ' quiet' : '') },
     h('span', { class: 't' }, when), h('span', { class: 'b' }, entry.parts.map(partNode)));
 }
@@ -715,6 +759,7 @@ function renderFeed() {
     ]);
   } else {
     lines = S.entries.filter(passes).map(entryLine);
+    if (!S.allHistory && S.entries.length >= 250) lines.unshift(h('div', { class: 'line' }, h('button', { class: 'link', type: 'button', onclick: showHistory }, 'Show older')));
   }
 
   fill(page,
@@ -735,7 +780,132 @@ function renderFeed() {
       slots.map((slot) => h('option', { value: slot }, slot))) : null,
     h('input', { type: 'text', name: 'text', class: 'grow', placeholder: 'Message or !command', 'aria-label': 'Message or !command', autocomplete: 'off', disabled: !slots.length }),
     h('button', { type: 'submit', disabled: !slots.length }, 'Send')));
-  if (S.feedFilter !== 'received') scrollFeed(true);
+  if (S.feedFilter !== 'received' && !S.allHistory) scrollFeed(true);
+}
+
+// ---------------------------------------------------------------- log
+// What every player found, from the site's public tracker: the host's log, for everyone.
+async function openLog() {
+  renderLog();
+  await loadLog();
+  if (S.state.room.url) { await attempt(() => api('POST', '/api/log/refresh')); loadLog(); }
+}
+
+async function loadLog() {
+  const result = await attempt(() => api('GET', '/api/log'));
+  if (!result) return;
+  S.log = result.rows;
+  S.state.site = result.site;
+  renderCounts(); renderLog();
+}
+
+function renderLog() {
+  const page = draw('log', renderLog);
+  if (!page) return;
+  const { site, room } = S.state;
+  if (!room.url) { fill(page, h('div', { class: 'center muted' }, 'The log comes from the room page. Paste the room link first.')); return; }
+  const mine = new Set(mySlots());
+  const rows = S.log || [];
+  const people = [...new Set(rows.flatMap((row) => [row.finder, row.receiver]))].sort((a, b) => a.localeCompare(b));
+  const name = (who) => h('span', { class: 'p-player' + (mine.has(who) ? ' me' : '') }, who);
+  const list = h('div', { class: 'scroll' });
+  let limit = 300;
+  const fillList = () => {
+    const wanted = S.logFind.trim().toLowerCase();
+    const shown = rows.filter((row) => (!S.logNew || row.new)
+      && (!S.logWho || (S.logWho === '*mine' ? mine.has(row.finder) || mine.has(row.receiver) : S.logWho === '*forme' ? mine.has(row.receiver) : row.finder === S.logWho))
+      && (!wanted || `${row.finder} ${row.receiver} ${row.item} ${row.location}`.toLowerCase().includes(wanted)));
+    const body = [];
+    let divided = !site.new || S.logNew;
+    for (const row of shown.slice(0, limit)) {
+      if (!divided && !row.new) { body.push(h('tr', { class: 'divider' }, h('td', { colspan: 5 }, `Seen before ${clock(site.since)}`))); divided = true; }
+      body.push(h('tr', {}, h('td', { class: 'tight muted' }, row.time ? `${row.by ? 'by ' : ''}${clock(row.time)}` : ''),
+        h('td', {}, name(row.finder)), h('td', {}, h('span', { class: 'p-item ' + itemClass(row.flags) }, row.item)),
+        h('td', {}, row.finder === row.receiver ? h('span', { class: 'muted' }, 'themselves') : name(row.receiver)), h('td', {}, h('span', { class: 'p-location' }, row.location))));
+    }
+    fill(list, shown.length ? h('table', {}, h('thead', {}, h('tr', {}, ['Seen', 'Found by', 'Item', 'For', 'Where'].map((title) => h('th', {}, title)))), h('tbody', {}, body))
+      : h('div', { class: 'center muted' }, S.log === null ? 'Loading\u2026' : S.logNew ? 'Nothing new' : 'Nothing here'),
+    shown.length > limit ? h('div', { class: 'more-rows' }, h('button', { type: 'button', onclick: () => { limit += 1000; fillList(); } }, `Show more (${shown.length - limit} left)`)) : null);
+  };
+  fill(page, h('div', { class: 'bar' },
+    h('select', { 'aria-label': 'Whose finds', value: S.logWho, onchange: (event) => { S.logWho = event.target.value; event.target.blur(); fillList(); } },
+      h('option', { value: '' }, 'Everyone'), h('option', { value: '*forme' }, 'Items for me'), h('option', { value: '*mine' }, 'Mine'),
+      people.map((who) => h('option', { value: who }, `Found by ${who}`))),
+    h('input', { type: 'text', class: 'grow', value: S.logFind, placeholder: 'Find an item, place or player', 'aria-label': 'Find an item, place or player', autocomplete: 'off',
+      oninput: (event) => { S.logFind = event.target.value; fillList(); } }),
+    site.new ? [h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: S.logNew, onchange: (event) => { S.logNew = event.target.checked; event.target.blur(); fillList(); } }), `New only (${site.new})`),
+      h('button', { type: 'button', onclick: async () => { S.logNew = false; await attempt(() => api('POST', '/api/log/read')); loadLog(); } }, 'Mark as seen')] : null,
+    site.multiworld ? h('button', { type: 'button', onclick: () => openLink(site.multiworld) }, 'Multiworld tracker') : null),
+  list);
+  fillList();
+}
+
+// ---------------------------------------------------------------- checks
+// A room with a page on the site gives the list without logging anyone in, so just get it.
+async function openChecks() {
+  await loadChecks();
+  if (!S.state.room.url) return;
+  for (const slot of [S.checkSlot, ...mySlots()]) {
+    if (S.page !== 'checks') return;
+    if (slot && !S.state.progress[slot] && !await attempt(() => api('POST', '/api/checks/load', { slot }))) return;
+  }
+}
+
+async function loadChecks() {
+  const slots = mySlots();
+  if (!slots.includes(S.checkSlot)) S.checkSlot = slots[0] || '';
+  const slot = S.checkSlot;
+  if (slot) {
+    const result = await attempt(() => api('GET', '/api/checks?slot=' + encodeURIComponent(slot)));
+    if (!result || slot !== S.checkSlot) return;
+    S.checks = result;
+  }
+  renderChecks();
+}
+
+// Every slot with how far it is; for the chosen one, the locations still to find.
+function renderChecks() {
+  const page = draw('checks', renderChecks);
+  if (!page) return;
+  const st = S.state;
+  const slots = mySlots();
+  if (!slots.length) { fill(page, h('div', { class: 'center muted' }, 'Add your slots on the Play page first.')); return; }
+  const known = st.progress[S.checkSlot];
+  const live = st.feed.slots.some((slot) => slot.name === S.checkSlot && slot.state === 'connected');
+  const refresh = async (event) => {
+    event.target.disabled = true;
+    await attempt(() => api('POST', '/api/checks/load', { slot: S.checkSlot }));
+    loadChecks();
+  };
+  const hinted = {};
+  for (const hint of allHints()) if (hint.finding_name === S.checkSlot && !hint.found) hinted[hint.location] = hint;
+  const names = known && S.checks ? S.checks[S.checksShow] : [];
+  const list = h('div', { class: 'scroll' });
+  const fillList = () => {
+    const wanted = S.checksFind.trim().toLowerCase();
+    const rows = names.filter((name) => !wanted || name.toLowerCase().includes(wanted) || (hinted[name] && hinted[name].item.toLowerCase().includes(wanted)))
+      .sort((a, b) => (b in hinted) - (a in hinted));
+    fill(list, rows.length ? h('table', {}, h('tbody', {}, rows.map((name) => h('tr', {}, h('td', {}, h('span', { class: 'p-location' }, name)),
+      h('td', {}, hinted[name] ? [h('span', { class: 'p-item ' + itemClass(hinted[name].flags) }, hinted[name].item), ' for ', h('span', { class: 'p-player' }, hinted[name].receiving_name)] : '')))))
+      : h('div', { class: 'center muted' }, !known ? 'Not loaded yet' : wanted ? 'No match' : S.checksShow === 'left' ? 'Everything found' : 'Nothing found yet'));
+  };
+  fill(page,
+    h('div', { class: 'slots' }, slots.map((slot) => {
+      const p = st.progress[slot];
+      return h('button', { type: 'button', class: slot === S.checkSlot ? 'on' : '', onclick: () => { S.checkSlot = slot; S.checks = null; openChecks(); } },
+        h('div', {}, slot), h('div', { class: 'muted small' }, p ? `${p.total - p.found} left of ${p.total}` : 'Not loaded'),
+        h('progress', { max: p ? p.total || 1 : 1, value: p ? p.found : 0, 'aria-label': `${slot} progress` }));
+    })),
+    h('div', { class: 'bar' },
+      h('div', { class: 'seg' }, [['left', 'Left'], ['found', 'Found']].map(([id, label]) => h('button', { type: 'button', class: S.checksShow === id ? 'on' : '',
+        onclick: () => { S.checksShow = id; renderChecks(); } }, known ? `${label} (${id === 'found' ? known.found : known.total - known.found})` : label))),
+      h('input', { type: 'text', class: 'grow', value: S.checksFind, placeholder: 'Find a location', 'aria-label': 'Find a location', autocomplete: 'off',
+        oninput: (event) => { S.checksFind = event.target.value; fillList(); } }),
+      live ? h('span', { class: 'muted' }, 'Live') : [known ? h('span', { class: 'muted' }, `As of ${clock(known.time)}`) : null,
+        h('button', { type: 'button', class: known ? '' : 'primary', title: st.room.url ? 'From the room page' : `Joins the room as ${S.checkSlot} for a moment`, onclick: refresh }, known ? 'Refresh' : 'Load')],
+      st.site.slots[S.checkSlot] ? h('button', { type: 'button', onclick: () => openLink(st.site.slots[S.checkSlot]) }, 'Web tracker') : null),
+    list);
+  fillList();
 }
 
 // ---------------------------------------------------------------- hints

@@ -18,7 +18,9 @@ from collections import deque
 from typing import Callable, Optional
 
 from .apclient import ApSession, DataPackage
+from .history import History
 
+SAVE_SECONDS = 3.0            # changes to the slots' state are written together, this long after the first
 RECEIVED_SHOWN = 150          # newest received items sent to the page per slot
 
 
@@ -41,6 +43,9 @@ class FeedService:
         self._recent: deque = deque(maxlen=64)       # (fingerprint, session, time) to drop cross-session duplicates
         self.hints: dict[str, list] = {}             # slot name -> hints
         self.items: dict[str, dict] = {}             # slot name -> {"count", "recent"}
+        self.progress: dict[str, dict] = {}          # slot name -> {"game", "found", "left", "time"}, by location name
+        self.history: Optional[History] = None
+        self._saving: Optional[asyncio.TimerHandle] = None
         self.wanted = False
         self.address = ""
         self.password = ""
@@ -67,6 +72,7 @@ class FeedService:
             task.cancel()
         self.sessions.clear()
         self.primary = None
+        self.save()
         self._publish_state()
 
     async def forget(self) -> None:
@@ -74,7 +80,95 @@ class FeedService:
         await self.disconnect()
         self.entries.clear()
         self._recent.clear()
-        self.hints, self.items = {}, {}
+        self.hints, self.items, self.progress = {}, {}, {}
+        self.history = None
+
+    # ------------------------------------------------------------------ history
+    def open_history(self, history: History) -> None:
+        """Continue where this multiworld's history left off. Nothing happens if it is open already."""
+        if self.history and self.history.name == history.name:
+            return
+        self.history = history
+        old = history.entries(self.entries.maxlen or 400)
+        now = list(self.entries)
+        self.entries.clear()
+        self.entries.extend([*old, *now])
+        for self._seq, entry in enumerate(self.entries, 1):
+            entry["id"] = self._seq
+        state = history.state()
+        self.hints = {**state["hints"], **self.hints}
+        self.items = {**state["items"], **self.items}
+        self.progress = {**state["progress"], **self.progress}
+
+    def _changed(self) -> None:
+        if self.history and not self._saving:
+            self._saving = asyncio.get_running_loop().call_later(SAVE_SECONDS, self.save)
+
+    def save(self) -> None:
+        if self._saving:
+            self._saving.cancel()
+            self._saving = None
+            if self.history:
+                self.history.save_state({"progress": self.progress, "hints": self.hints, "items": self.items})
+
+    # ------------------------------------------------------------------ what each slot has found
+    def _record(self, session: ApSession) -> None:
+        """Take over a slot's found and remaining locations; say what was found since the last time."""
+        name, number = session.slot_name, session.slot
+        before = self.progress.get(name)
+        found, left = ([session.location_name(i, number) for i in ids] for ids in (session.checked_ids, session.missing_ids))
+        self.progress[name] = {"game": session.game_of(number), "found": sorted(found, key=str.lower),
+                               "left": sorted(left, key=str.lower), "time": time.time()}
+        if before:
+            missed = sorted(set(found) - set(before["found"]), key=str.lower)
+            if missed:
+                shown = ", ".join(missed[:8]) + (f" and {len(missed) - 8} more" if len(missed) > 8 else "")
+                many = f"{len(missed)} checks" if len(missed) > 1 else "1 check"
+                self._append({"type": "Away", "text": "", "mine": True, "parts": [
+                    {"k": "player", "text": name, "me": True}, {"k": "text", "text": f" found {many} while Archway was not connected: "},
+                    {"k": "location", "text": shown}]})
+        self._progress_changed(name)
+
+    def set_progress(self, name: str, game: str, found: list[str], left: list[str]) -> None:
+        """The same, as read from the site."""
+        self.progress[name] = {"game": game, "found": sorted(found, key=str.lower), "left": sorted(left, key=str.lower), "time": time.time()}
+        self._progress_changed(name)
+
+    def set_hints(self, hints: dict[str, list]) -> None:
+        """Hint lists as read from the site. A connected session knows them better."""
+        if self.view()["state"] != "connected" and any(self.hints.get(name) != found for name, found in hints.items()):
+            self.hints.update(hints)
+            self._changed()
+            self.publish("hints", {"hints": self.hints})
+
+    def found(self, name: str, locations: list[str]) -> None:
+        """Move locations of one slot from left to found, if its list is known."""
+        known = self.progress.get(name)
+        new = [location for location in locations if known and location in known["left"]]
+        if known and new:
+            known["left"] = [location for location in known["left"] if location not in new]
+            known["found"] = sorted([*known["found"], *new], key=str.lower)
+            known["time"] = time.time()
+            self._progress_changed(name)
+
+    def _progress_changed(self, name: str) -> None:
+        self._changed()
+        self.publish("progress", {"progress": self.progress_view(), "slot": name})
+
+    def progress_view(self) -> dict:
+        return {name: {"found": len(p["found"]), "total": len(p["found"]) + len(p["left"]), "time": p["time"], "game": p["game"]}
+                for name, p in self.progress.items() if name in self.my_slots()}
+
+    async def load_progress(self, slot_name: str, address: str, password: str) -> None:
+        """Fetch one slot's list: from its open session, or by logging it in for a moment."""
+        session = self.sessions.get(slot_name)
+        if session and session.state == "connected":
+            self._record(session)
+            return
+        side, task = await self._side_session(slot_name, address, password)
+        self._record(side)
+        await side.close()
+        await task
 
     async def set_address(self, address: str, password: str) -> None:
         """The room moved: follow it."""
@@ -108,17 +202,22 @@ class FeedService:
                 task = asyncio.create_task(session.watch_hints(sorted(self._my_numbers(session))))
                 self._lingering.add(task)
                 task.add_done_callback(self._lingering.discard)
+            self._record(session)
             self._publish_state()
+        elif kind == "checks":
+            self.found(session.slot_name, [session.location_name(i, session.slot) for i in session.checked_ids])
         elif kind == "print":
             self._add_entry(session, payload)
         elif kind == "hints":
             name = session.slot_info.get(payload["slot"], {}).get("name")
             if name in self.my_slots():
                 self.hints[name] = payload["hints"]
+                self._changed()
                 self.publish("hints", {"hints": self.hints})
         elif kind == "items":
             normal = [session.normalize_item(i) for i in session.items[-RECEIVED_SHOWN:]]
             self.items[session.slot_name] = {"count": len(session.items), "recent": normal}
+            self._changed()
             self.publish("items", {"items": self.items})
         elif kind == "problem":
             self.publish("toast", {"level": "warn", "text": payload.get("text", "")})
@@ -146,10 +245,17 @@ class FeedService:
         if "sender" in entry:
             entry["sender_name"] = session.player_name(entry["sender"])
             entry["receiver_name"] = session.player_name(entry["receiver"])
+            if entry["type"] == "ItemSend" and entry["sender"] in mine:      # this is how slots without a session of their own keep up
+                self.found(session.slot_info[entry["sender"]]["name"], [entry["location"]])
+        self._append(entry)
+
+    def _append(self, entry: dict) -> None:
         self._seq += 1
         entry["id"] = self._seq
         entry["time"] = time.time()
         self.entries.append(entry)
+        if self.history:
+            self.history.add(entry)
         self.publish("feed_entry", {"entry": entry})
 
     # ------------------------------------------------------------------ talking to the server
@@ -162,6 +268,15 @@ class FeedService:
         if session and session.state == "connected":
             await session.say(text)
             return "sent"
+        side, task = await self._side_session(slot_name, address, password)
+        await side.say(text)
+        linger = asyncio.create_task(self._linger(side, task))
+        self._lingering.add(linger)
+        linger.add_done_callback(self._lingering.discard)
+        return "sent over a short-lived connection"
+
+    async def _side_session(self, slot_name: str, address: str, password: str) -> tuple[ApSession, asyncio.Task]:
+        """Log a slot in for a moment. The caller closes it."""
         side = ApSession(address, slot_name, password, datapackage=self.datapackage,
                          on_event=self._on_side_event, items_handling=0, client_uuid=self.client_uuid)
         task = asyncio.create_task(side.run())
@@ -172,11 +287,7 @@ class FeedService:
         if side.state != "connected":
             await side.close()
             raise FeedError(f"could not log in as {slot_name}: {side.error or 'no answer from the room'}")
-        await side.say(text)
-        linger = asyncio.create_task(self._linger(side, task))
-        self._lingering.add(linger)
-        linger.add_done_callback(self._lingering.discard)
-        return "sent over a short-lived connection"
+        return side, task
 
     @staticmethod
     async def _linger(session: ApSession, task: asyncio.Task, seconds: float = 6.0) -> None:

@@ -265,3 +265,12 @@ Against a local `ArchipelagoServer` (`--host 127.0.0.1`), from a copy of Archipe
 - A setting of kind `choice` holds the layout (the pack's variant). An unknown value falls back to the default.
 - "Tracker only" works before the game itself is set up.
 - One PopTracker can serve all games; several windows share its settings file, so they remember one window position between them.
+
+## History, log and checks
+
+- `history.py` keeps each multiworld's feed and the state of the player's slots in `archway-history/`, named by seed.
+- `sitelog.py` reads the web host's public tracker API: every item received, by whom it was found and where. That is every check done, so anyone with the room link gets the full log. It logs nobody in. (Checked on a real room: 1085 items, the same set as the 1085 checks done.)
+- The site gives no times. An item carries the time Archway first saw it, marked "by" after a gap of over 10 minutes.
+- "New" means first seen since the last time Archway looked before it was started.
+- The remaining locations of a slot come from its generic tracker page, which is HTML and may change. If it cannot be read, the slot is logged in for a moment instead, as it is for rooms without a page.
+- The site renews its tracker once a minute. Archway asks every two minutes while its window is open.

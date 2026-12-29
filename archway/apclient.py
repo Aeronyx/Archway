@@ -4,7 +4,7 @@ It logs in to one slot with the "TextOnly" tag, the same way Archipelago's own
 Text Client does, and turns what the server sends into plain dictionaries:
 
   * chat, item and hint messages (PrintJSON) with ids resolved to names,
-  * the items the slot has received so far,
+  * the items the slot has received so far, and the locations it has found and not found,
   * the hint lists the server keeps in its data storage.
 
 It never sends location checks. Protocol reference: docs/network protocol.md
@@ -123,8 +123,8 @@ class ApSession:
         self.slot_info: dict[int, dict] = {}  # slot number -> {"name", "game", "type"}
         self.aliases: dict[int, str] = {}
         self.hint_points: Optional[int] = None
-        self.checked = 0
-        self.total_locations = 0
+        self.checked_ids: set[int] = set()    # this slot's locations: found, and still to find
+        self.missing_ids: set[int] = set()
         self.items: list[dict] = []           # raw NetworkItem dicts, in the order the server lists them
         self.hints: dict[str, list] = {}      # data storage key -> raw hint list
         self.connected = asyncio.Event()
@@ -169,6 +169,14 @@ class ApSession:
         return self.datapackage.location_name(self.game_of(owner_slot), location_id)
 
     @property
+    def checked(self) -> int:
+        return len(self.checked_ids)
+
+    @property
+    def total_locations(self) -> int:
+        return len(self.checked_ids) + len(self.missing_ids)
+
+    @property
     def hint_cost(self) -> Optional[int]:
         """Hint points one hint costs this slot, as the server computes it."""
         percent = self.room_info.get("hint_cost")
@@ -189,7 +197,10 @@ class ApSession:
         """Fetch the hint lists of these slots and ask to be told when they change."""
         keys = [f"_read_hints_{self.team}_{slot}" for slot in slots]
         if keys:
-            await self.send([{"cmd": "Get", "keys": keys}, {"cmd": "SetNotify", "keys": keys}])
+            try:
+                await self.send([{"cmd": "Get", "keys": keys}, {"cmd": "SetNotify", "keys": keys}])
+            except WebSocketError:
+                pass                           # the connection ended first; the next one asks again
 
     async def close(self) -> None:
         self._closing = True
@@ -281,8 +292,8 @@ class ApSession:
                               for k, v in (packet.get("slot_info") or {}).items()}
             self._read_players(packet.get("players"))
             self.hint_points = packet.get("hint_points")
-            self.checked = len(packet.get("checked_locations") or [])
-            self.total_locations = self.checked + len(packet.get("missing_locations") or [])
+            self.checked_ids = {int(i) for i in packet.get("checked_locations") or []}
+            self.missing_ids = {int(i) for i in packet.get("missing_locations") or []} - self.checked_ids
             self._set_state("connected")
             self.connected.set()
             self._emit("connected")
@@ -309,7 +320,10 @@ class ApSession:
             if "players" in packet:
                 self._read_players(packet["players"])
             if "checked_locations" in packet:
-                self.checked = min(self.total_locations or 10 ** 9, self.checked + len(packet["checked_locations"]))
+                found = {int(i) for i in packet["checked_locations"] or []}
+                self.checked_ids |= found
+                self.missing_ids -= found
+                self._emit("checks")
             self._emit("info")
         elif cmd == "PrintJSON":
             self._emit("print", self.render(packet))

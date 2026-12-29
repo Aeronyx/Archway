@@ -197,6 +197,7 @@ class SiteStatus:
     players: list = field(default_factory=list)   # [[slot name, game], ...] in slot order
     timeout: Optional[int] = None   # seconds of inactivity before the room sleeps
     with_file: set = field(default_factory=set)   # slot numbers the room has a file for
+    tracker: str = ""               # id of the multiworld's public tracker
 
 
 async def site_status(urls: RoomUrls, timeout: float = 8.0) -> SiteStatus:
@@ -216,6 +217,8 @@ async def site_status(urls: RoomUrls, timeout: float = 8.0) -> SiteStatus:
         status.players = [list(p)[:2] for p in players if isinstance(p, (list, tuple)) and len(p) >= 2]
     if isinstance(data.get("timeout"), int):
         status.timeout = data["timeout"]
+    if re.fullmatch(r"[A-Za-z0-9_\-]{1,64}", str(data.get("tracker") or "")):
+        status.tracker = str(data["tracker"])
     downloads = data.get("downloads")
     if isinstance(downloads, list):
         status.with_file = {d["slot"] for d in downloads if isinstance(d, dict) and isinstance(d.get("slot"), int)}

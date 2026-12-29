@@ -141,6 +141,7 @@ class FakeApServer(FakeWsServer):
         self.received: list = []            # every packet any client sent
         self.connections: list[Conn] = []
         self.hints: dict[str, list] = {}
+        self.checked: list = []             # locations found before anyone connects
 
     async def broadcast(self, packets: list) -> None:
         for conn in list(self.connections):
@@ -179,7 +180,8 @@ class FakeApServer(FakeWsServer):
                     {"cmd": "Connected", "team": 0, "slot": number,
                      "players": [{"team": 0, "slot": n, "alias": name, "name": name, "class": "NetworkPlayer"}
                                  for n, (name, _game) in SLOTS.items()],
-                     "missing_locations": [10, 11], "checked_locations": [], "hint_points": 4,
+                     "missing_locations": [i for i in (10, 11) if i not in self.checked],
+                     "checked_locations": self.checked, "hint_points": 4,
                      "slot_info": {str(n): {"name": name, "game": game, "type": 1, "group_members": [],
                                             "class": "NetworkSlot"} for n, (name, game) in SLOTS.items()}},
                     {"cmd": "ReceivedItems", "index": 0,
