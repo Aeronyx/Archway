@@ -209,7 +209,11 @@ def build(book: OptionBook, key: str, name: str, description: str, values: dict,
         elif spec["group"] == COMMON_GROUP and value == spec["default"]:
             continue
         section[option] = value
-    text = yamltext.dump(document)
-    if yamltext.load(text) != document:                  # never hand out a file that says something else
-        raise YamlProblem("This yaml could not be written safely. Nothing was saved.")
+    problem = "This yaml could not be written safely. Nothing was saved."
+    try:
+        text = yamltext.dump(document)
+        if yamltext.load(text) != document:              # never hand out a file that says something else
+            raise YamlProblem(problem)
+    except yamltext.YamlError as exc:
+        raise YamlProblem(problem) from exc
     return text

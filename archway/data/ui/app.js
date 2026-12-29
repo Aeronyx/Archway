@@ -1018,7 +1018,7 @@ function renderYamlEdit() {
       edit.extra.length || Object.keys(edit.kept).some((key) => !(key in data.options))
         ? h('div', { class: 'muted small' }, `Also kept from the file: ${[...edit.extra, ...Object.keys(edit.kept).filter((key) => !(key in data.options))].join(', ')}`) : null,
       groups, none,
-      h('div', { class: 'muted small' }, `Options of version ${data.version === '0.0.0' ? 'unknown' : data.version}. Your host needs the same version of the game's world.`)));
+      h('div', { class: 'muted small' }, data.version === '0.0.0' ? `These options are the ones in Archipelago ${data.archipelago}.` : `These options are for version ${data.version} of the game's world. Your host needs the same one.`)));
 }
 
 // ---------------------------------------------------------------- settings

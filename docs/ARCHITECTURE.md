@@ -241,3 +241,10 @@ Not yet tested:
 - Items Archway cannot see (a BIOS, a switch inside a game) are ticked by the player and kept per profile under `ticked` in the settings.
 - A game added to another room takes over the paths it was given before, except the patch file.
 - Not checked yet: whether an installed world is the same version the room was generated with.
+
+## Yaml maker
+
+- `archway/data/options/<profile id>.json` holds each game's options, exported from Archipelago with `tools/build_options.py`. Run that again when a world is updated. Players need neither Archipelago nor the world to make a yaml.
+- `yamltext.py` reads and writes the YAML 1.1 that Archipelago reads, without PyYAML. It refuses what it does not support rather than guess.
+- `yamls.py` checks values against the options. What the form cannot show in an opened yaml (weights, triggers, item links) is written back as it was; comments are lost.
+- Yamls are saved in `archway-yamls/` next to the settings file. A yaml opened from elsewhere is never changed.
