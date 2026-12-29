@@ -69,6 +69,13 @@ class FeedService:
         self.primary = None
         self._publish_state()
 
+    async def forget(self) -> None:
+        """Another room is being shown: nothing of this one may be left on the page."""
+        await self.disconnect()
+        self.entries.clear()
+        self._recent.clear()
+        self.hints, self.items = {}, {}
+
     async def set_address(self, address: str, password: str) -> None:
         """The room moved: follow it."""
         if self.wanted and (address, password) != (self.address, self.password):

@@ -154,6 +154,10 @@ def main(argv: Optional[list[str]] = None) -> None:
             utils.init_logging("Archway")
         except Exception:
             logging.basicConfig(level=logging.INFO)
+    elif getattr(sys, "frozen", False):               # Archway.exe has no console: keep a log next to the settings
+        os.makedirs(base, exist_ok=True)
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s", filemode="w",
+                            filename=os.path.join(base, "archway.log"), encoding="utf-8")
     else:
         logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
 

@@ -1,0 +1,45 @@
+[
+  {
+    "id": "game",
+    "label": "Stardew Valley 1.6",
+    "check": {
+      "steam": 413150
+    },
+    "note": "Not found through Steam. Tick this if you have it from another shop.",
+    "link": "https://store.steampowered.com/app/413150/Stardew_Valley/",
+    "link_text": "Steam page"
+  },
+  {
+    "id": "smapi",
+    "label": "SMAPI",
+    "note": "Run its installer.",
+    "check": {
+      "files": [
+        "{game}/StardewModdingAPI.exe"
+      ]
+    },
+    "link": "https://smapi.io/"
+  },
+  {
+    "id": "mod",
+    "label": "Mod: StardewArchipelago 7.x",
+    "note": "Unzip it into the game's Mods folder. Version 8 does not work with this world.",
+    "check": {
+      "files": [
+        "{game}/Mods/StardewArchipelago*/manifest.json",
+        "{game}/Mods/*/StardewArchipelago*/manifest.json"
+      ],
+      "version": "7."
+    },
+    "link": "https://github.com/agilbert1412/StardewArchipelago/releases/tag/7.4.28"
+  },
+  {
+    "id": "start",
+    "label": "Game to start",
+    "check": {
+      "setting": "game_exe"
+    },
+    "note": "Choose StardewModdingAPI.exe in the game's folder.",
+    "use": "{game}/StardewModdingAPI.exe"
+  }
+]

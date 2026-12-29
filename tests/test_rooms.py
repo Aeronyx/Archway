@@ -1,0 +1,223 @@
+"""Several rooms, changing address between multiworlds, and files from the room page."""
+from __future__ import annotations
+
+import io
+import json
+import os
+import sys
+import threading
+import unittest
+import zipfile
+from http.server import HTTPServer
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+
+import mock_site                                                          # noqa: E402
+from archway import patches, room as roomlib, system                      # noqa: E402
+from archway.config import Config                                         # noqa: E402
+from archway.httpd import HttpError, HttpServer                           # noqa: E402
+from archway.hub import Hub                                               # noqa: E402
+from tests.fakes import FakeApServer, closed_port                         # noqa: E402
+from tests.test_local import QuietSite, Sandbox, post                     # noqa: E402
+
+
+def patch_file(slot: str, server: str = "archipelago.gg:1") -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        archive.writestr("archipelago.json", json.dumps({"server": server, "player_name": slot, "game": "G"}))
+        archive.writestr("data.bin", b"\x00" * 50)
+    return out.getvalue()
+
+
+class SeveralRoomsInSettings(Sandbox):
+    def test_an_old_settings_file_becomes_one_room(self) -> None:
+        path = os.path.join(self.dir, "archway.json")
+        old = {"version": 1, "room": {"address": "archipelago.gg:5", "seed": "s"}, "tools": {"poptracker": "x"},
+               "games": [{"id": "me", "profile": "sotn", "slot": "Me"}]}
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(old, handle)
+        config = Config(path).load()
+        self.assertEqual((config.room["address"], config.room["seed"], config.games[0]["id"]), ("archipelago.gg:5", "s", "me"))
+        self.assertEqual((config.tools["poptracker"], config.data["version"]), ("x", 2))
+        config.save()
+        self.assertEqual(Config(path).load().data, config.data)
+        with open(path + ".v1", encoding="utf-8") as handle:                 # kept for an older Archway
+            self.assertEqual(json.load(handle), old)
+
+    def test_rooms_keep_their_own_games(self) -> None:
+        config = self.config(room={"address": "h:1"}, games=[{"profile": "sotn", "slot": "Me"}])
+        first = config.room
+        second = config.add_room(address="h:2")
+        config.data["active"] = second["id"]
+        self.assertEqual(config.games, [])
+        self.assertEqual(config.add_game("sotn", "Me")["id"], "me-2")            # ids differ across rooms
+        self.assertTrue(config.remove_room(second["id"]))
+        self.assertIs(config.room, first)
+        config.remove_room(first["id"])
+        self.assertEqual((len(config.rooms), config.room["address"]), (1, ""))   # never without a room
+
+    def test_an_empty_room_is_filled_in(self) -> None:
+        config = self.config()
+        self.assertIs(config.add_room(address="h:1"), config.room)
+        self.assertEqual(len(config.rooms), 1)
+
+
+class PatchFileTests(unittest.TestCase):
+    def test_only_this_slots_patch_is_accepted(self) -> None:
+        patches.check(patch_file("Me"), "Me")
+        for content in (b"Game download not supported.", patch_file("Someone")):
+            with self.assertRaises(patches.PatchError):
+                patches.check(content, "Me")
+
+    def test_names_cannot_leave_the_folder(self) -> None:
+        self.assertEqual(patches.safe_name("P1_Me.apsotn", "x"), "P1_Me.apsotn")
+        for name in (r"..\..\evil.exe", "../evil", "C:/x", ".."):
+            safe = patches.safe_name(name, "x")
+            self.assertEqual(os.path.basename(safe), safe)
+            self.assertNotIn(safe, ("", ".", ".."))
+
+    def test_links_come_from_this_room_only(self) -> None:
+        urls = roomlib.parse_room_url("https://archipelago.gg/room/AbCdEfGh")
+        page = ('<tr><td>1</td><td><a href="x">A &amp; B</a></td><td>G</td><td><a href="/dl_patch/AbCdEfGh/7" download>x</a></td></tr>'
+                '<tr><td>2</td><td>C</td><td>G</td><td><a href="/dl_patch/OtherRoom/8">x</a></td></tr>'
+                '<tr><td>3</td><td>D</td><td>G</td><td>No file</td></tr>')
+        self.assertEqual(roomlib.patch_links(page, urls), {"A & B": "https://archipelago.gg/dl_patch/AbCdEfGh/7"})
+
+
+class RoomHub(Sandbox, unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        site = HTTPServer(("127.0.0.1", 0), QuietSite)
+        threading.Thread(target=site.serve_forever, daemon=True).start()
+        self.addCleanup(site.server_close)
+        self.addCleanup(site.shutdown)
+        self.link = f"http://127.0.0.1:{site.server_address[1]}/room/"
+        mock_site.state.clear()
+        players = [["Me", "Symphony of the Night"], ["Mod", "Skul: The Hero Slayer"], ["New", "Unknown Game"]]
+        files = {1: ("P1_Me.apsotn", patch_file("Me")), 3: ("P3_New.apnew", patch_file("New"))}
+        patcher = mock.patch.multiple(mock_site, PLAYERS=players, FILES=files)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def hub(self, **data) -> Hub:
+        hub = Hub(self.config(**data), self.profiles, ap_dir=self.ap_dir, inside_archipelago=False,
+                  cache_dir=os.path.join(self.dir, "cache"), wake_seconds=1)
+        self.messages: list = []
+        hub.publish = lambda kind, data=None: self.messages.append((kind, data or {}))   # type: ignore[method-assign]
+        hub.feed.publish = hub.publish
+        self.addAsyncCleanup(hub.shutdown)
+        return hub
+
+    async def serve(self, hub: Hub) -> int:
+        server = HttpServer("tok")
+        hub.register(server)
+        self.addAsyncCleanup(server.stop)
+        return await server.start()
+
+    async def test_an_address_of_another_multiworld_becomes_its_own_room(self) -> None:
+        async with FakeApServer(seed="old") as old, FakeApServer(seed="new") as new:
+            hub = self.hub(room={"address": f"127.0.0.1:{old.port}", "seed": "old"}, games=[{"profile": "sotn", "slot": "Me"}])
+            with self.assertRaises(HttpError) as refused:
+                await hub.room_set(str(new.port))
+            self.assertEqual(refused.exception.code, "other-room")
+            view = await hub.room_set(str(new.port), as_new=True)
+            self.assertEqual((view["state"], view["address"]), ("ok", f"127.0.0.1:{new.port}"))
+            self.assertEqual((len(hub.config.rooms), hub.config.room["seed"], hub.config.games), (2, "new", []))
+            self.assertEqual((await hub.room_check())["state"], "ok")             # and it stays usable
+            view = await hub.room_activate(hub.config.rooms[0]["id"])
+            self.assertEqual((view["address"], hub.config.games[0]["slot"]), (f"127.0.0.1:{old.port}", "Me"))
+
+    async def test_save_anyway_forgets_the_old_multiworld(self) -> None:
+        async with FakeApServer(seed="new") as new:
+            hub = self.hub(room={"address": "127.0.0.1:1", "seed": "old"})
+            with self.assertRaises(HttpError):
+                await hub.room_set(str(new.port))
+            await hub.room_set(str(new.port), force=True)
+            self.assertEqual((await hub.room_check())["state"], "ok")
+            self.assertEqual((len(hub.config.rooms), hub.config.room["seed"]), (1, "new"))
+
+    async def test_links_make_rooms_and_never_duplicates(self) -> None:
+        async with FakeApServer() as server:
+            mock_site.LIVE_PORT, mock_site.DEAD_PORT = server.port, closed_port()
+            hub = self.hub()
+            await hub.room_set(self.link + "UPfirstxxx")
+            self.assertEqual(len(hub.config.rooms), 1)                            # the empty one was filled in
+            hub.config.room["seed"] = "something else"
+            hub.config.add_game("sotn", "Me")
+            await hub.room_set(self.link + "UPsecondxx")
+            self.assertEqual((len(hub.config.rooms), hub.config.games), (2, []))
+            await hub.room_set(self.link + "UPfirstxxx")
+            self.assertEqual((len(hub.config.rooms), hub.config.games[0]["slot"]), (2, "Me"))
+            with self.assertRaises(HttpError):
+                await hub.room_set(f"http://127.0.0.1:{closed_port()}/room/UPnowherex")
+            self.assertEqual((len(hub.config.rooms), hub.config.room["url"]), (2, self.link + "UPfirstxxx"))
+
+    async def test_a_link_is_added_to_the_room_it_belongs_to(self) -> None:
+        async with FakeApServer() as server:
+            mock_site.LIVE_PORT, mock_site.DEAD_PORT = server.port, closed_port()
+            hub = self.hub(room={"address": f"127.0.0.1:{server.port}", "seed": "seed-123"}, games=[{"profile": "sotn", "slot": "Me"}])
+            await hub.room_set(self.link + "UPsamexxxx")
+            self.assertEqual((len(hub.config.rooms), hub.config.games[0]["slot"]), (1, "Me"))
+            self.assertEqual(hub.config.room["url"], self.link + "UPsamexxxx")
+
+    async def test_picking_slots_fetches_their_files(self) -> None:
+        async with FakeApServer() as server:
+            mock_site.LIVE_PORT, mock_site.DEAD_PORT = server.port, closed_port()
+            hub = self.hub()
+            port = await self.serve(hub)
+            self.assertEqual((await post(port, "/api/room/set", {"text": self.link + "UPpickxxxx"}))[0], 200)
+            players = (await post(port, "/api/room/players", {}))[1]["players"]
+            self.assertEqual([(p["slot"], p["profile"], p["known"]) for p in players],
+                             [("Me", "sotn", True), ("Mod", "skul", True), ("New", "ap_patch", False)])
+            status, body = await post(port, "/api/games/pick", {"slots": players})
+            self.assertEqual((status, body["added"]), (200, ["me", "mod", "new"]))
+            for task in list(hub._tasks):
+                await task
+            me, mod, new = hub.config.games
+            self.assertEqual(os.path.basename(me["settings"]["patch"]), "P1_Me.apsotn")
+            self.assertEqual(os.path.basename(new["settings"]["patch"]), "P3_New.apnew")
+            self.assertTrue(me["settings"]["patch"].startswith(os.path.join(self.dir, "archway-files", "UPpickxxxx")))
+            self.assertNotIn("patch", mod["settings"])
+            self.assertEqual(hub.game_view(me)["problems"], [])
+            self.assertTrue(hub.game_view(mod)["connects_in_game"])
+            self.assertEqual([hub.game_view(g)["name"] for g in (me, mod, new)],
+                             ["Castlevania: Symphony of the Night", "Skul: The Hero Slayer", "Unknown Game"])
+            self.assertEqual(server.received, [])                                  # nobody was logged in
+
+            # a second pick adds nothing twice, and a file that is there is not fetched again
+            self.assertEqual((await post(port, "/api/games/pick", {"slots": players}))[1]["added"], [])
+            with mock.patch.object(roomlib, "download", side_effect=AssertionError("downloaded again")):
+                self.assertEqual(await hub.fetch_files(["me"]), {})
+
+    async def test_a_wrong_file_is_refused_and_the_old_one_kept(self) -> None:
+        async with FakeApServer() as server:
+            mock_site.LIVE_PORT, mock_site.DEAD_PORT = server.port, closed_port()
+            mine = self.file("mine.apsotn", content=patch_file("Me"))[1]
+            hub = self.hub(room={"url": self.link + "UPwrongxxx"},
+                           games=[{"profile": "sotn", "slot": "Me", "settings": {"patch": mine}}])
+            mock_site.FILES[1] = ("P1_Me.apsotn", b"Game download not supported.")
+            port = await self.serve(hub)
+            status, body = await post(port, "/api/games/me/fetch", {})
+            self.assertEqual((status, body["code"]), (409, "file"))
+            self.assertEqual(hub.config.games[0]["settings"]["patch"], mine)
+            self.assertFalse(os.path.exists(os.path.join(self.dir, "archway-files")))
+
+    async def test_metroid_prime_gets_the_address_on_its_command_line(self) -> None:
+        patch = self.file("P.apmp1")[1]
+        hub = self.hub(room={"address": "h:1"}, games=[{"profile": "metroidprime", "slot": "Me", "settings": {"patch": patch}}])
+        with mock.patch.object(system, "window_open", lambda _t: False):
+            plan = hub.launcher.plan(hub.config.games[0], "archipelago.gg:5", "pw")
+        self.assertEqual(plan.actions[-1].args, [patch, "--", "--connect", "archipelago.gg:5", "--password", "pw"])
+
+    async def test_a_room_with_a_running_game_is_not_removed(self) -> None:
+        hub = self.hub(room={"address": "h:1"}, games=[{"profile": "sotn", "slot": "Me"}])
+        with mock.patch.object(hub.launcher, "running", lambda _id: True), self.assertRaises(HttpError):
+            await hub.room_remove(hub.config.room["id"])
+        await hub.room_remove(hub.config.room["id"])
+        self.assertEqual((len(hub.config.rooms), hub.config.room["address"]), (1, ""))
+
+
+if __name__ == "__main__":
+    unittest.main()

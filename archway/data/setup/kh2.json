@@ -1,0 +1,106 @@
+[
+  {
+    "id": "archipelago",
+    "label": "Archipelago",
+    "check": {
+      "archipelago": true
+    },
+    "note": "Install it, then choose its folder under Settings if Archway does not find it.",
+    "link": "https://github.com/ArchipelagoMW/Archipelago/releases/tag/0.6.7"
+  },
+  {
+    "id": "game",
+    "label": "Kingdom Hearts HD 1.5+2.5 ReMIX",
+    "check": {
+      "steam": 2552430
+    },
+    "note": "Not found through Steam. Tick this if you have it from Epic.",
+    "link": "https://store.steampowered.com/app/2552430/KINGDOM_HEARTS_HD_1525_ReMIX/",
+    "link_text": "Steam page"
+  },
+  {
+    "id": "openkh",
+    "label": "OpenKH Mod Manager",
+    "check": {
+      "setting": "mod_manager"
+    },
+    "note": "Follow the guide, then choose OpenKh.Tools.ModsManager.exe.",
+    "link": "https://tommadness.github.io/KH2Randomizer/setup/Panacea-ModLoader/",
+    "link_text": "Guide"
+  },
+  {
+    "id": "loader",
+    "label": "Panacea and Lua Backend",
+    "note": "Both are set up inside Mod Manager; the guide shows how.",
+    "link": "https://tommadness.github.io/KH2Randomizer/setup/Panacea-ModLoader/",
+    "link_text": "Guide"
+  },
+  {
+    "id": "goa",
+    "label": "Mod: KH2FM-Mods-Num/GoA-ROM-Edition",
+    "note": "In Mod Manager, press the green plus and type this name.",
+    "check": {
+      "files": [
+        "{mod_manager:dir}/mods/kh2/KH2FM-Mods-Num/GoA-ROM-Edition"
+      ]
+    }
+  },
+  {
+    "id": "companion",
+    "label": "Mod: JaredWeakStrike/APCompanion",
+    "note": "Add it the same way, above GoA-ROM-Edition.",
+    "check": {
+      "files": [
+        "{mod_manager:dir}/mods/kh2/JaredWeakStrike/APCompanion"
+      ]
+    }
+  },
+  {
+    "id": "enablers",
+    "label": "Mod: TopazTK/KH2-ArchipelagoEnablers",
+    "note": "Add it the same way. It saves over slot 99, so copy that save first.",
+    "check": {
+      "files": [
+        "{mod_manager:dir}/mods/kh2/TopazTK/KH2-ArchipelagoEnablers*"
+      ]
+    }
+  },
+  {
+    "id": "patch",
+    "label": "Seed file for your slot",
+    "check": {
+      "setting": "patch"
+    },
+    "note": "Archway downloads it from the room page."
+  },
+  {
+    "id": "seed",
+    "label": "Seed added in Mod Manager",
+    "check": {
+      "files": [
+        "{mod_manager:dir}/mods/kh2/{patch:stem}"
+      ]
+    },
+    "note": "Green plus, Select and install Mod Archive, pick the seed file. Move it to the top, then Build."
+  },
+  {
+    "id": "poptracker",
+    "label": "PopTracker",
+    "check": {
+      "tool": "poptracker"
+    },
+    "optional": true,
+    "note": "Unzip it, then choose poptracker.exe.",
+    "link": "https://github.com/black-sliver/PopTracker/releases/latest"
+  },
+  {
+    "id": "pack",
+    "label": "Tracker pack",
+    "check": {
+      "pack": "kingdom hearts 2_ap"
+    },
+    "optional": true,
+    "link": "https://github.com/palex00/kh2-ap-tracker/releases/latest",
+    "note": "Download \"Source code (zip)\" and put it in the packs folder next to poptracker.exe, without unzipping it."
+  }
+]

@@ -1,0 +1,52 @@
+[
+  {
+    "id": "game",
+    "label": "Monster Sanctuary",
+    "check": {
+      "steam": 814370
+    },
+    "note": "Not found through Steam. Tick this if you have it from another shop.",
+    "link": "https://store.steampowered.com/app/814370/Monster_Sanctuary/",
+    "link_text": "Steam page"
+  },
+  {
+    "id": "mod",
+    "label": "Archipelago mod 1.3.7",
+    "note": "Unzip it into the game's folder, then start and close the game once.",
+    "check": {
+      "files": [
+        "{game}/BepInEx/plugins/Archipelago.MonsterSanctuary/Archipelago.MonsterSanctuary.Client.dll"
+      ]
+    },
+    "link": "https://github.com/Gtaray/archipelago-monstersanctuary/releases/tag/v1.3.7"
+  },
+  {
+    "id": "start",
+    "label": "Game to start",
+    "check": {
+      "setting": "game_exe"
+    },
+    "note": "Choose Monster Sanctuary.exe.",
+    "use": "{game}/Monster Sanctuary.exe"
+  },
+  {
+    "id": "poptracker",
+    "label": "PopTracker",
+    "check": {
+      "tool": "poptracker"
+    },
+    "optional": true,
+    "note": "Open it yourself for this game.",
+    "link": "https://github.com/black-sliver/PopTracker/releases/latest"
+  },
+  {
+    "id": "pack",
+    "label": "Tracker pack",
+    "check": {
+      "pack": "monster_sanctuary_ap"
+    },
+    "optional": true,
+    "link": "https://github.com/Cyb3RGER/monster_sanctuary_ap_pack/releases/latest",
+    "note": "Put the .zip in the packs folder next to poptracker.exe, without unzipping it."
+  }
+]

@@ -20,6 +20,7 @@ Then point AP_ROOM_URL in a TEST copy of connection.cmd at one of:
 and set AP_HOST in that copy to archipelago.gg:DEAD_PORT.
 room-check.ps1 accepts plain http only for localhost / 127.0.0.1.
 """
+import html
 import json
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -27,6 +28,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 LIVE_PORT = 38281           # set from the command line below; the tests set these directly
 DEAD_PORT = 38282
 PLAYERS = []                # [[slot name, game], ...] as the real site lists a room's slots
+FILES = {}                  # slot number -> (file name, content) of the slots that have a patch file
 state = {}
 
 
@@ -42,8 +44,24 @@ class Handler(BaseHTTPRequestHandler):
             s = state.setdefault(parts[1], {"woken": False, "polls": 0})
             s["woken"] = True
             s["polls"] = 0
-            body = b"<html>room page</html>"
+            # the same table as the real page: id, name, game, download link, tracker
+            rows = "".join(
+                '<tr>\n <td>%d</td>\n <td data-tooltip="Connect"><a href="archipelago://x">%s</a></td>\n <td>%s</td>\n'
+                ' <td>%s</td>\n <td><a href="/tracker/x/0/%d">Tracker</a></td>\n</tr>' % (
+                    n, html.escape(name), html.escape(game),
+                    '<a href="/dl_patch/%s/%d" download>Download Patch File...</a>' % (parts[1], 1000 + n)
+                    if n in FILES else "No file to download for this game.", n)
+                for n, (name, game) in enumerate(PLAYERS, 1))
+            body = ("<html><table><tbody>%s</tbody></table></html>" % rows).encode()
             ctype = "text/html"
+        elif len(parts) == 3 and parts[0] == "dl_patch" and int(parts[2]) - 1000 in FILES:
+            name, body = FILES[int(parts[2]) - 1000]
+            self.send_response(200)
+            self.send_header("Content-Disposition", "attachment; filename=" + name)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         elif len(parts) == 3 and parts[0] == "api" and parts[1] == "room_status":
             rid = parts[2]
             s = state.setdefault(rid, {"woken": False, "polls": 0})
@@ -56,7 +74,8 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 port = DEAD_PORT
             # same keys as the real /api/room_status/<room id>
-            body = json.dumps({"downloads": [], "last_activity": "Thu, 01 Jan 2026 00:00:00 GMT",
+            body = json.dumps({"downloads": [{"slot": n, "download": "/slot_file/%s/%d" % (rid, n)} for n in FILES],
+                               "last_activity": "Thu, 01 Jan 2026 00:00:00 GMT",
                                "last_port": port, "players": PLAYERS, "timeout": 7200, "tracker": "x"}).encode()
             ctype = "application/json"
         else:

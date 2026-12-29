@@ -1,0 +1,66 @@
+[
+  {
+    "id": "game",
+    "label": "CrossCode",
+    "check": {
+      "steam": 368340
+    },
+    "note": "Not found through Steam. Tick this if you have it from another shop.",
+    "link": "https://store.steampowered.com/app/368340/CrossCode/",
+    "link_text": "Steam page"
+  },
+  {
+    "id": "loader",
+    "label": "CCLoader",
+    "note": "Unzip it into the game's folder.",
+    "check": {
+      "files": [
+        "{game}/ccloader"
+      ]
+    },
+    "link": "https://wiki.c2dl.info/CCLoader",
+    "link_text": "Guide"
+  },
+  {
+    "id": "mod",
+    "label": "Mod: Multiworld randomizer",
+    "note": "In the game, open Mods, find it by CodeTriangle and install it.",
+    "check": {
+      "files": [
+        "{game}/assets/mods/*[Mm]ultiworld*",
+        "{game}/assets/mods/*mw-rando*"
+      ]
+    },
+    "link": "https://github.com/CodeTriangle/CCMultiworldRandomizer/wiki/Setup",
+    "link_text": "Guide"
+  },
+  {
+    "id": "start",
+    "label": "Game to start",
+    "check": {
+      "setting": "game_exe"
+    },
+    "note": "Choose CrossCode.exe.",
+    "use": "{game}/CrossCode.exe"
+  },
+  {
+    "id": "poptracker",
+    "label": "PopTracker",
+    "check": {
+      "tool": "poptracker"
+    },
+    "optional": true,
+    "note": "Open it yourself for this game.",
+    "link": "https://github.com/black-sliver/PopTracker/releases/latest"
+  },
+  {
+    "id": "pack",
+    "label": "Tracker pack",
+    "check": {
+      "pack": "crosscode_maptracker_lurch9229"
+    },
+    "optional": true,
+    "link": "https://github.com/FuyumiSogeki/CrossCode-Poptracker-AP/releases/latest",
+    "note": "Download \"Source code (zip)\" and put it in the packs folder next to poptracker.exe, without unzipping it."
+  }
+]

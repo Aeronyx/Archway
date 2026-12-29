@@ -7,18 +7,23 @@ support for a game should mean writing a profile, not code.
     id, name, about      identification; "about" is one line for whoever reads the profile
     ap_games             Archipelago game names this profile fits (used when adding a slot)
     settings             the paths or values the profile needs from the player; each has a label, a
-                         kind (file, folder or text), and may have: required, hint (shown as the
+                         kind (file, folder or text; one called "patch" is filled in by
+                         downloading the slot's file from the room), and may have: required, hint (shown as the
                          empty box's placeholder), pattern (file names the Browse dialog offers,
                          e.g. "*.exe"), suggest ("clients": offer the installed Archipelago clients)
     address              how the room address reaches the game:
                            {"via": "args"}                    through the command line of a step
                            {"via": "patch", "file": "{patch}"} the "server" field inside the patch file
                            {"via": "prefill"}                 the address bar of an Archipelago client
+                           {"via": "ingame"}                  the player types it into the game; the page
+                                                              offers the address and slot name to copy
     steps                what to start, in order: {"start": exe, "args": [...], "cwd": ...}
                          or {"open": "steam://..."}
     watch                how to tell the game has ended: {"step": 0} or {"image": "EmuHawk.exe"}
     tracker              {"kind": "poptracker", "pack": uid, "variant": name, "window_title": prefix}
                          or {"kind": "builtin", "label": "..."}
+    setup                the checklist of what the game needs, see setup.py; a built-in profile has
+                         it in data/setup/<id>.json
     controllers          named ways to play; one may ask for a controller bridge and add arguments
 
 Text in steps may use {slot} {address} {host} {port} {password} {ap_dir}
@@ -32,7 +37,8 @@ import os
 import pkgutil
 from typing import Optional
 
-BUILTIN = ("sm64ex", "sotn", "tboir", "ap_patch", "ap_component")
+BUILTIN = ("sm64ex", "sotn", "tboir", "metroidprime", "kh2", "monster_sanctuary", "skul", "crosscode", "stardew_valley",
+           "ap_ingame", "ap_patch", "ap_component")
 SCHEMA = 1
 
 
@@ -53,8 +59,13 @@ def _check(profile: dict, origin: str) -> dict:
     profile.setdefault("settings", {})
     profile.setdefault("address", {"via": "prefill"})
     profile.setdefault("controllers", {"pad": {"label": "Keyboard or controller"}})
-    if profile["address"].get("via") not in ("args", "patch", "prefill"):
+    if profile["address"].get("via") not in ("args", "patch", "prefill", "ingame"):
         raise ProfileError(f'{origin}: unknown address method "{profile["address"].get("via")}"')
+    for item in profile.setdefault("setup", []):
+        if not isinstance(item, dict) or not item.get("id") or not item.get("label"):
+            raise ProfileError(f'{origin}: every setup item needs an "id" and a "label"')
+        if not str(item.get("link") or "https://").startswith("https://"):
+            raise ProfileError(f'{origin}: setup links must start with https://')
     return profile
 
 
@@ -70,7 +81,12 @@ class Profiles:
                 self.problems.append(f"built-in profile {name} is missing")
                 continue
             try:
-                profile = _check(json.loads(raw.decode("utf-8")), f"data/profiles/{name}.json")
+                profile = json.loads(raw.decode("utf-8"))
+                try:
+                    profile["setup"] = json.loads(pkgutil.get_data(__package__, f"data/setup/{name}.json") or b"[]")
+                except OSError:
+                    pass                                        # the generic ones have no checklist
+                profile = _check(profile, f"data/profiles/{name}.json")
             except (ValueError, ProfileError) as exc:
                 self.problems.append(str(exc))
                 continue

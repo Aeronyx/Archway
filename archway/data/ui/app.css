@@ -151,3 +151,31 @@ dialog .steps .skipped { opacity: .5; }
 #menu button { display: block; width: 100%; text-align: left; border: 0; border-radius: 0; padding: 5px 14px; }
 #menu button:hover { background: var(--line); }
 #stopped { position: fixed; inset: 0; background: rgba(0, 0, 0, .85); display: grid; place-items: center; z-index: 30; }
+
+/* setup checklist */
+.good { color: var(--good); }
+.small { font-size: 12px; overflow-wrap: anywhere; }
+a.button { border: 1px solid var(--line); border-radius: 4px; padding: 4px 10px; color: inherit; text-decoration: none; white-space: nowrap; }
+a.button:hover { background: var(--raised); }
+.checklist { list-style: none; margin: 0; padding: 0; }
+.checklist li { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.checklist li.done { color: var(--muted); }
+.checklist .mark { width: 16px; flex: none; color: var(--good); text-align: center; }
+
+/* yaml maker */
+.sticky { position: sticky; top: 0; background: var(--bg); z-index: 5; }
+.yaml { padding: 4px 16px 24px; max-width: 860px; display: grid; gap: 4px; }
+.option { display: flex; align-items: flex-start; gap: 16px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.option[hidden], .option [hidden] { display: none; }
+.option.wide { flex-direction: column; gap: 8px; align-items: stretch; }
+.option > input[type=text] { width: 260px; }
+.option select { max-width: 260px; }
+.option input[type=number], .names input[type=number] { width: 90px; background: transparent; border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; }
+.option summary { cursor: pointer; }
+.option .help { white-space: pre-wrap; padding: 4px 0 0 14px; }
+.group > summary { cursor: pointer; padding: 14px 0 6px; font-weight: 600; }
+.ticks { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 4px 12px; }
+.ticks .check { white-space: normal; }
+.names { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 4px; padding: 2px 8px; }
+.saved { padding-top: 16px; }

@@ -72,7 +72,7 @@ if (query.get('t')) {
 
 const S = {
   state: null, page: 'play', entries: [], unread: 0, feedFilter: 'all', showFound: false,
-  busy: {}, dirty: {}, players: null, playersAsked: false, picking: false,
+  busy: {}, dirty: {}, players: null, picked: new Set(), playersAsked: false, picking: false,
   hintSlot: '', saySlot: '', itemNames: {}, rawConfig: null, menuAnchor: null, roomNote: null, feedState: '',
 };
 const $ = (id) => document.getElementById(id);
@@ -205,6 +205,9 @@ function listen() {
 function handle(message) {
   const st = S.state;
   if (message.type === 'hello') {
+    if (S.state && S.state.room.id !== message.state.room.id) {      // another room: nothing carries over
+      Object.assign(S, { players: null, picked: new Set(), playersAsked: false, picking: false, unread: 0, hintSlot: '', saySlot: '', itemNames: {} });
+    }
     S.state = message.state;
     S.entries = message.state.entries || [];
     renderAll();
@@ -212,8 +215,8 @@ function handle(message) {
   }
   if (!st) return;
   switch (message.type) {
-    case 'room': st.room = message.room; renderRoom(); if (!st.games.length) renderPlay(); break;
-    case 'games': st.games = message.games; renderPlay(); renderFeed(); renderHints(); renderSettings(); break;
+    case 'room': st.room = message.room; st.rooms = message.rooms; renderRoom(); if (!st.games.length) renderPlay(); break;
+    case 'games': st.games = message.games; st.rooms = message.rooms; renderPlay(); renderFeed(); renderHints(); renderSettings(); break;
     case 'devices': st.devices = message.devices; break;
     case 'launch': {
       const game = st.games.find((g) => g.id === message.game);
@@ -253,10 +256,11 @@ function renderAll() {
 function show(page) {
   S.page = page;
   closeMenu();
-  for (const name of ['play', 'feed', 'hints', 'settings']) $('page-' + name).hidden = name !== page;
+  for (const name of ['play', 'feed', 'hints', 'yamls', 'settings']) $('page-' + name).hidden = name !== page;
   for (const button of $('tabs').querySelectorAll('button')) button.classList.toggle('on', button.dataset.page === page);
   if (page === 'feed') { S.unread = 0; scrollFeed(true); }
   if (page !== 'play') S.picking = false;
+  if (page === 'yamls' && !Y.edit) loadYamls();
   renderCounts();
 }
 $('tabs').addEventListener('click', (event) => {
@@ -292,22 +296,23 @@ $('room').addEventListener('click', () => roomDialog());
 function roomDialog(message) {
   const dialog = $('dialog');
   const room = S.state.room;
-  const input = h('input', { type: 'text', value: (room.address.split(':')[1] || ''), placeholder: 'Port, address or room link',
-    'aria-label': 'Port, address or room link', spellcheck: 'false' });
+  const input = h('input', { type: 'text', value: (room.address.split(':')[1] || ''), placeholder: 'Room link, port or address',
+    'aria-label': 'Room link, port or address', spellcheck: 'false' });
   const note = h('div', { class: message ? 'bad' : 'muted' }, message || room.detail || '');
   S.roomNote = note;
   let buttons = [];
   const lock = (on) => buttons.forEach((button) => { button.disabled = on; });
   const fail = (text) => { note.textContent = text; note.className = 'bad'; };
-  const save = async (force) => {
+  const save = async (how) => {
     lock(true);
     try {
-      await api('POST', '/api/room/set', { text: input.value, force });
+      await api('POST', '/api/room/set', { text: input.value, ...how });
       dialog.close();
       say('Room saved');
     } catch (error) {
       fail(error.message);
       anyway.hidden = error.code !== 'room';
+      asNew.hidden = error.code !== 'other-room';
     } finally {
       lock(false);
     }
@@ -323,15 +328,29 @@ function roomDialog(message) {
       lock(false);
     }
   };
-  const anyway = h('button', { type: 'button', hidden: true, onclick: () => save(true) }, 'Save anyway');
+  const anyway = h('button', { type: 'button', hidden: true, onclick: () => save({ force: true }) }, 'Save anyway');
+  const asNew = h('button', { type: 'button', hidden: true, onclick: () => save({ as_new: true }) }, 'Add as new room');
+  const others = S.state.rooms.filter((other) => other.url || other.address);
+  const open = async (other) => {
+    if (await attempt(() => api('POST', `/api/rooms/${other.id}/open`))) { dialog.close(); show('play'); }
+  };
+  const remove = async (other) => {
+    if (!window.confirm(`Remove the room of ${other.label} from Archway? Nothing on disk is deleted.`)) return;
+    if (await attempt(() => api('POST', `/api/rooms/${other.id}/remove`), 'Removed')) dialog.close();
+  };
   const row = h('div', { class: 'buttons' },
     room.address || room.url ? h('button', { type: 'button', onclick: check }, room.state === 'asleep' ? 'Wake' : 'Check') : null,
     h('span', { class: 'grow' }),
-    h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), anyway,
+    h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), anyway, asNew,
     h('button', { class: 'primary', type: 'submit' }, 'Save'));
   buttons = [...row.querySelectorAll('button')];
-  fill(dialog, h('form', { onsubmit: (event) => { event.preventDefault(); save(false); } },
-    h('h1', {}, 'Room'), input,
+  fill(dialog, h('form', { onsubmit: (event) => { event.preventDefault(); save({}); } },
+    h('h1', {}, 'Rooms'),
+    others.length ? h('table', {}, h('tbody', {}, others.map((other) => h('tr', {},
+      h('td', {}, other.label), h('td', { class: 'muted mono' }, other.address),
+      h('td', { class: 'tight' }, other.active ? h('span', { class: 'muted' }, 'Open') : h('button', { type: 'button', onclick: () => open(other) }, 'Switch')),
+      h('td', { class: 'tight' }, h('button', { type: 'button', onclick: () => remove(other) }, 'Remove')))))) : null,
+    input,
     room.url ? h('div', { class: 'muted mono' }, room.url) : null,
     note, row));
   dialog.showModal();
@@ -355,9 +374,19 @@ function gameRow(game) {
   const starting = S.busy[game.id] || game.starting;
   const blocked = game.problems.length > 0;
   const controls = [];
-  if (blocked) {
-    controls.push(h('span', { class: 'bad' }, game.problems[0]));
+  if (game.connects_in_game) {
+    controls.push(h('button', { type: 'button', onclick: () => copy(S.state.room.address, 'Address') }, 'Copy address'),
+      h('button', { type: 'button', onclick: () => copy(game.slot, 'Slot name') }, 'Copy slot'));
+  }
+  if (game.fetching) {
+    controls.push(h('span', { class: 'muted' }, 'Getting file\u2026'));
+  } else if (blocked) {
+    const elsewhere = game.connects_in_game && game.setup && game.setup.done === game.setup.total;
+    controls.push(elsewhere ? h('span', { class: 'muted' }, 'Start it from your mod manager') : h('span', { class: 'bad' }, game.problems[0]));
   } else {
+    if (game.setup && game.setup.done < game.setup.total) {
+      controls.push(h('button', { class: 'link', type: 'button', onclick: () => checklistDialog(game) }, `Setup: ${game.setup.done} of ${game.setup.total}`));
+    }
     if (game.tracker.kind === 'poptracker') {
       controls.push(h('label', { class: 'check' },
         h('input', { type: 'checkbox', checked: game.tracker.enabled, onchange: (event) => setOption(game, { tracker: event.target.checked }) }),
@@ -371,7 +400,7 @@ function gameRow(game) {
     }
   }
   const main = blocked
-    ? h('button', { class: 'primary', type: 'button', onclick: () => setupDialog(game) }, 'Set up')
+    ? h('button', { class: 'primary', type: 'button', onclick: () => (game.setup ? checklistDialog(game) : setupDialog(game)) }, 'Set up')
     : h('button', { class: 'primary', type: 'button', disabled: !!starting || game.running, onclick: () => play(game, {}) },
       starting ? 'Starting\u2026' : game.running ? 'Running' : 'Play');
   return h('div', { class: 'game' },
@@ -380,11 +409,23 @@ function gameRow(game) {
     h('button', { class: 'more', type: 'button', 'aria-label': 'More', onclick: (event) => openMenu(event.currentTarget, [
       game.tracker.kind === 'poptracker' ? ['Tracker only', () => play(game, { tracker_only: true })] : null,
       game.running ? ['Start again', () => play(game, { again: true })] : null,
+      game.takes_file && S.state.room.url ? ['Get file again', () => attempt(() => api('POST', `/api/games/${game.id}/fetch`), 'File downloaded')] : null,
+      game.takes_file && game.settings.patch ? ['Show file', () => attempt(() => api('POST', `/api/games/${game.id}/folder`))] : null,
       ['Launch steps', () => stepsDialog(game)],
-      ['Set up\u2026', () => setupDialog(game)],
+      game.setup ? ['Setup checklist', () => checklistDialog(game)] : null,
+      ['Slot and paths', () => setupDialog(game)],
       ['Remove', () => removeGame(game)],
     ]) }, '\u22ef'),
     main);
+}
+
+async function copy(text, what) {
+  try {
+    await navigator.clipboard.writeText(text);
+    say(`${what} copied`);
+  } catch (error) {
+    say(text);
+  }
 }
 
 async function play(game, options) {
@@ -403,6 +444,64 @@ async function play(game, options) {
 async function removeGame(game) {
   if (!window.confirm(`Remove ${game.name} (${game.slot}) from Archway? Nothing on disk is deleted.`)) return;
   await attempt(() => api('POST', `/api/games/${game.id}/remove`), 'Removed');
+}
+
+// What the game needs, what is there, and a button for each thing that is not. Archway looks
+// again whenever the player comes back to the window, so installing something ticks it off.
+async function checklistDialog(game) {
+  const dialog = $('dialog');
+  let asked = 0;
+  const show = (result) => {
+    const kept = dialog.scrollTop;
+    const { items } = result;
+    const needed = items.filter((item) => !item.optional);
+    const left = needed.filter((item) => !item.done).length;
+    const row = (item) => {
+      const spec = item.setting ? result.game.settings_schema[item.setting] : { kind: 'file', label: item.label, pattern: '*.exe' };
+      const set = (path) => attempt(() => (item.setting ? api('POST', `/api/games/${game.id}/options`, { settings: { [item.setting]: path } })
+        : api('POST', '/api/settings', { tools: { [item.tool]: path } }))).then(() => load({}));
+      const choose = async () => {
+        const picked = await attempt(() => api('POST', '/api/pick', { kind: spec.kind, title: spec.label, start: '', pattern: spec.pattern || '' }));
+        if (picked && picked.path) set(picked.path);
+      };
+      const get = async () => { await attempt(() => api('POST', `/api/games/${game.id}/fetch`), 'File downloaded'); load({}); };
+      const sayWhy = item.found ? item.detail : [item.detail, item.note].filter(Boolean).join('. ');
+      return h('li', { class: item.done ? 'done' : '' },
+        h('span', { class: 'mark', 'aria-label': item.done ? 'Done' : 'Missing' }, item.done ? '\u2713' : ''),
+        h('div', { class: 'grow' }, h('div', {}, item.label), sayWhy && !item.ticked ? h('div', { class: 'muted small' }, sayWhy) : null),
+        item.done ? null : [
+          item.link ? h('a', { class: 'button', href: item.link, target: '_blank', rel: 'noreferrer' }, item.link_text) : null,
+          item.setting === 'patch' && S.state.room.url ? h('button', { type: 'button', onclick: get }, 'Get file') : null,
+          item.use ? h('button', { type: 'button', title: item.use, onclick: () => set(item.use) }, 'Use the one found') : null,
+          (item.setting || item.tool) && !item.use && S.state.app.can_browse ? h('button', { type: 'button', onclick: choose }, 'Choose') : null],
+        item.can_tick ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: item.ticked,
+          onchange: (event) => load({ tick: item.id, on: event.target.checked }) }), 'I have this') : null);
+    };
+    const optional = items.filter((item) => item.optional);
+    fill(dialog, h('form', { onsubmit: (event) => { event.preventDefault(); dialog.close(); } },
+      h('h1', {}, game.name),
+      h('div', { class: left ? 'muted' : 'good' }, left ? `${needed.length - left} of ${needed.length} ready` : 'Ready'),
+      h('ul', { class: 'checklist' }, needed.map(row)),
+      optional.length ? [h('div', { class: 'muted' }, 'Optional'), h('ul', { class: 'checklist' }, optional.map(row))] : null,
+      h('div', { class: 'buttons' },
+        h('button', { type: 'button', onclick: () => { dialog.close(); setupDialog(result.game); } }, 'Slot and paths'),
+        h('span', { class: 'grow' }),
+        h('button', { type: 'button', onclick: () => load({}) }, 'Check again'),
+        h('button', { class: 'primary', type: 'submit' }, 'Close'))));
+    if (!dialog.open) dialog.showModal();
+    dialog.scrollTop = kept;
+  };
+  const load = async (body) => {
+    asked += 1;
+    const mine = asked;
+    const result = await attempt(() => api('POST', `/api/games/${game.id}/setup`, body));
+    if (result && mine === asked && (dialog.open || mine === 1)) show(result);
+  };
+  const back = () => load({});
+  await load({});
+  if (!dialog.open) return;
+  window.addEventListener('focus', back);
+  dialog.addEventListener('close', () => { asked += 1; window.removeEventListener('focus', back); }, { once: true });
 }
 
 function setupDialog(game) {
@@ -465,7 +564,7 @@ function profileSelect(chosen) {
 
 async function addSlot(profile, slot) {
   const added = await attempt(() => api('POST', '/api/games', { profile, slot }));
-  if (added && added.problems.length) setupDialog(added);
+  if (added && added.setup) checklistDialog(added); else if (added && added.problems.length) setupDialog(added);
   return added;
 }
 
@@ -476,18 +575,32 @@ async function loadPlayers() {
   renderPlay(); renderSettings();
 }
 
+// The room's slots with a box each: tick your own, add them together. A game Archway has no
+// profile for also gets a choice of how it starts.
 function playersTable() {
   if (!S.players) return null;
-  return h('table', {}, h('tbody', {}, S.players.map((player) => {
-    const select = profileSelect(player.profile);
-    return h('tr', {},
-      h('td', {}, h('span', { class: 'p-player' }, player.slot)), h('td', { class: 'muted' }, player.game),
-      h('td', { class: 'tight' }, player.added ? null : select),
-      h('td', { class: 'tight' }, player.added ? h('span', { class: 'muted' }, 'Added')
-        : h('button', { type: 'button', onclick: async () => {
-          if (await addSlot(select.value, player.slot)) { player.added = true; renderPlay(); renderSettings(); }
-        } }, 'Add')));
-  })));
+  const mine = mySlots();
+  const rows = S.players.map((player) => {
+    const added = mine.includes(player.slot);
+    const box = h('input', { type: 'checkbox', checked: added || S.picked.has(player.slot), disabled: added, 'aria-label': player.slot,
+      onchange: (event) => { S.picked[event.target.checked ? 'add' : 'delete'](player.slot); } });
+    const select = added || player.known ? null : profileSelect(player.profile);
+    return { player, added, box, select };
+  });
+  const add = async () => {
+    const slots = rows.filter((row) => !row.added && row.box.checked)
+      .map((row) => ({ slot: row.player.slot, game: row.player.game, profile: row.select ? row.select.value : row.player.profile }));
+    if (!slots.length) { say('Tick your slots first', true); return; }
+    if (!await attempt(() => api('POST', '/api/games/pick', { slots }))) return;
+    S.picking = false;
+    S.picked.clear();
+    document.activeElement.blur();
+    renderPlay(); renderSettings();
+  };
+  return [h('table', {}, h('tbody', {}, rows.map((row) => h('tr', {},
+    h('td', {}, h('label', { class: 'check' }, row.box, h('span', { class: 'p-player' }, row.player.slot))),
+    h('td', { class: 'muted' }, row.player.game), h('td', { class: 'tight' }, row.select))))),
+  rows.some((row) => !row.added) ? h('div', {}, h('button', { class: 'primary', type: 'button', onclick: add }, 'Add my slots')) : null];
 }
 
 function addByName() {
@@ -517,7 +630,7 @@ function slotPicker(hasGames) {
     } },
     h('input', { type: 'text', name: 'link', class: 'grow', placeholder: 'Room link, port or address', 'aria-label': 'Room link, port or address', spellcheck: 'false' }),
     h('button', { class: 'primary', type: 'submit', disabled: room.busy }, room.busy ? 'Looking\u2026' : 'Find')),
-    room.url || room.address ? [playersTable(), addByName()] : null,
+    room.url || room.address ? S.players ? playersTable() : addByName() : null,
     hasGames ? h('div', {}, h('button', { type: 'button', onclick: () => { S.picking = false; renderPlay(); } }, 'Done')) : null);
 }
 
@@ -687,12 +800,233 @@ function renderHints() {
       }))) : null));
 }
 
+// ---------------------------------------------------------------- yamls
+// The yaml maker. Its page is redrawn only by what is done on it, never by news from the room,
+// so nothing typed is lost.
+const Y = { list: null, edit: null, saved: null };
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+async function loadYamls() {
+  const result = await attempt(() => api('GET', '/api/yaml'));
+  if (!result) return;
+  Y.list = result;
+  if (!Y.edit) renderYamlList();
+}
+
+async function startYaml(id, opened) {
+  const data = await attempt(() => api('GET', `/api/yaml/options/${id}`));
+  if (!data) return;
+  const values = {};
+  for (const [key, spec] of Object.entries(data.options)) {
+    if (opened && key in opened.kept) continue;
+    values[key] = opened && key in opened.values ? opened.values[key] : structuredClone(spec.default);
+  }
+  Y.edit = { id, data, values, name: opened ? opened.name : '', description: opened ? opened.description : '',
+    source: opened ? opened.source : '', kept: opened ? { ...opened.kept } : {}, extra: opened ? opened.extra : [], search: '', changed: false };
+  Y.saved = null;
+  renderYamlEdit();
+  $('page-yamls').scrollTop = 0;
+}
+
+async function openYaml(path) {
+  const opened = await attempt(() => api('POST', '/api/yaml/open', { path }));
+  if (opened) startYaml(opened.id, opened);
+}
+
+const showYamlFolder = () => attempt(() => api('POST', '/api/yaml/folder'));
+
+function renderYamlList() {
+  const { games, files } = Y.list;
+  const select = h('select', { 'aria-label': 'Game', class: 'grow' }, games.map((game) => h('option', { value: game.id }, game.game)));
+  fill($('page-yamls'), h('div', { class: 'settings' },
+    Y.saved ? h('div', { class: 'row saved' }, h('span', { class: 'good grow' }, `Saved ${Y.saved}. Send it to whoever hosts.`),
+      h('button', { class: 'primary', type: 'button', onclick: showYamlFolder }, 'Show in folder')) : null,
+    h('h2', {}, 'New yaml'),
+    h('div', { class: 'row' }, select, h('button', { class: 'primary', type: 'button', onclick: () => startYaml(select.value) }, 'Create')),
+    h('h2', {}, 'Your yamls'),
+    files.length ? h('table', {}, h('tbody', {}, files.map((file) => h('tr', {}, h('td', {}, file.name),
+      h('td', { class: 'tight' }, h('button', { type: 'button', onclick: () => openYaml(file.path) }, 'Edit')))))) : h('div', { class: 'row muted' }, 'None yet'),
+    h('div', { class: 'row' },
+      S.state.app.can_browse ? h('button', { type: 'button', onclick: async () => {
+        const picked = await attempt(() => api('POST', '/api/pick', { kind: 'file', title: 'Open a yaml', start: '', pattern: '*.yaml' }));
+        if (picked && picked.path) openYaml(picked.path);
+      } }, 'Open another yaml') : null,
+      files.length ? h('button', { type: 'button', onclick: showYamlFolder }, 'Show in folder') : null)));
+}
+
+function leaveYaml() {
+  if (Y.edit.changed && !window.confirm('Leave without saving?')) return;
+  Y.edit = null;
+  loadYamls();
+}
+
+async function saveYaml(replace) {
+  const { id, name, description, values, source } = Y.edit;
+  try {
+    const result = await api('POST', '/api/yaml/save', { id, name, description, values, source, replace });
+    Y.edit = null;
+    Y.saved = result.file;
+    say('Saved');
+    loadYamls();
+    $('page-yamls').scrollTop = 0;
+  } catch (error) {
+    if (error.code === 'exists' && window.confirm(`${error.message} Replace it?`)) { saveYaml(true); return; }
+    say(error.message, true);
+  }
+}
+
+// One control per kind of option. change(value) stores it and redraws the row's mark.
+function optionControl(key, spec, value, change) {
+  const label = spec.label;
+  if (spec.kind === 'Toggle') {
+    return h('select', { 'aria-label': label, value: String(value), onchange: (event) => change({ true: true, false: false }[event.target.value] ?? 'random') },
+      [['true', 'On'], ['false', 'Off'], ['random', 'Random']].map(([id, text]) => h('option', { value: id }, text)));
+  }
+  if (spec.kind === 'Choice' || spec.kind === 'TextChoice') {
+    return h('select', { 'aria-label': label, value, onchange: (event) => change(event.target.value) },
+      spec.choices.map(([id, text]) => h('option', { value: id }, text)), h('option', { value: 'random' }, 'Random'));
+  }
+  if (spec.kind === 'Range' || spec.kind === 'NamedRange') {
+    const words = Object.keys(spec.special);
+    if (typeof value === 'string' && value !== 'random' && !words.includes(value)) words.push(value);
+    const numeric = typeof value === 'number';
+    const number = h('input', { type: 'number', 'aria-label': label, min: spec.min, max: spec.max, step: 1, hidden: !numeric,
+      value: numeric ? value : typeof spec.default === 'number' ? spec.default : spec.min,
+      onchange: () => { const n = Math.round(Number(number.value)); if (number.value !== '' && Number.isFinite(n)) change(n); } });
+    const mode = h('select', { 'aria-label': `${label}: number or word`, value: numeric ? '#' : value, onchange: () => {
+      number.hidden = mode.value !== '#';
+      change(mode.value === '#' ? Number(number.value) : mode.value);
+    } }, h('option', { value: '#' }, `${spec.min} to ${spec.max}`),
+    words.map((word) => h('option', { value: word }, word.replaceAll('_', ' '))), h('option', { value: 'random' }, 'Random'));
+    return h('span', { class: 'row' }, number, mode);
+  }
+  if (spec.kind === 'FreeText') return h('input', { type: 'text', 'aria-label': label, value, onchange: (event) => change(event.target.value) });
+  if (spec.kind === 'OptionSet' && spec.keys.length && spec.keys.length <= 60) {
+    return h('div', { class: 'ticks' }, spec.keys.map((entry) => h('label', { class: 'check' },
+      h('input', { type: 'checkbox', checked: value.includes(entry), onchange: (event) => {
+        const next = new Set(Y.edit.values[key]);
+        next[event.target.checked ? 'add' : 'delete'](entry);
+        change([...next]);
+      } }), entry)));
+  }
+  return namesControl(key, spec, change);
+}
+
+// Names picked from a long list, with a number each where the option counts them.
+function namesControl(key, spec, change) {
+  const box = h('div', { class: 'names' });
+  const counts = spec.kind === 'OptionCounter';
+  const known = spec.keys.length ? spec.keys : spec.names ? Y.edit.data[spec.names] : [];
+  const list = spec.keys.length ? `names-${key}` : `names-${spec.names}`;
+  const redraw = () => {
+    const value = Y.edit.values[key];
+    const drop = (entry) => {
+      const next = counts ? { ...value } : value.filter((other) => other !== entry);
+      if (counts) delete next[entry];
+      change(next); redraw();
+    };
+    const input = h('input', { type: 'text', list, placeholder: 'Type a name', 'aria-label': `Add to ${spec.label}`, autocomplete: 'off', class: 'grow' });
+    const add = () => {
+      const entry = known.find((name) => name.toLowerCase() === input.value.trim().toLowerCase());
+      if (!input.value.trim()) return;
+      if (!entry) { say(`No such name: ${input.value}`, true); return; }
+      const next = counts ? { ...value, [entry]: value[entry] || Math.max(1, spec.min || 0) } : [...new Set([...value, entry])];
+      change(next); redraw();
+      box.querySelector('input[list]').focus();
+    };
+    input.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); add(); } });
+    fill(box, spec.keys.length ? h('datalist', { id: list }, known.map((name) => h('option', { value: name }))) : null,
+      (counts ? Object.keys(value) : value).map((entry) => h('span', { class: 'chip' }, entry,
+        counts ? h('input', { type: 'number', 'aria-label': `How many ${entry}`, value: value[entry], min: spec.min ?? 0, max: spec.max ?? null, onchange: (event) => {
+          change({ ...Y.edit.values[key], [entry]: Math.round(Number(event.target.value)) || 0 });
+        } }) : null,
+        h('button', { class: 'link', type: 'button', 'aria-label': `Remove ${entry}`, onclick: () => drop(entry) }, '\u00d7'))),
+      h('span', { class: 'row' }, input, h('button', { type: 'button', onclick: add }, 'Add')));
+  };
+  redraw();
+  return box;
+}
+
+function optionRow(key, spec) {
+  const edit = Y.edit;
+  const row = h('div', { class: 'option', 'data-find': `${spec.label} ${key}`.toLowerCase() });
+  const draw = () => {
+    if (key in edit.kept) {
+      fill(row, h('div', { class: 'grow' }, spec.label, h('div', { class: 'muted small' }, `Set by hand in the file (${edit.kept[key]}). Kept as it is.`)),
+        h('button', { type: 'button', onclick: () => { delete edit.kept[key]; edit.values[key] = structuredClone(spec.default); edit.changed = true; draw(); } }, 'Use the form instead'));
+      return;
+    }
+    const reset = h('button', { class: 'link small', type: 'button', onclick: () => { edit.values[key] = structuredClone(spec.default); edit.changed = true; draw(); } }, 'Reset');
+    const mark = () => { reset.hidden = same(edit.values[key], spec.default); };
+    const [first, ...rest] = spec.help.split('\n').filter((line) => line.trim());
+    const wide = spec.kind === 'OptionSet' || spec.kind === 'OptionCounter';
+    row.className = 'option' + (wide ? ' wide' : '');
+    fill(row, h('div', { class: 'grow' }, h('div', {}, spec.label, ' ', reset),
+      rest.length ? h('details', { class: 'muted small' }, h('summary', {}, first), h('div', { class: 'help' }, rest.join('\n')))
+        : first ? h('div', { class: 'muted small' }, first) : null),
+    optionControl(key, spec, edit.values[key], (value) => { edit.values[key] = value; edit.changed = true; mark(); }));
+    mark();
+  };
+  draw();
+  return row;
+}
+
+function renderYamlEdit() {
+  const edit = Y.edit;
+  const { data } = edit;
+  const presets = Object.keys(data.presets);
+  const groups = data.groups.map((group) => [group, Object.entries(data.options).filter(([, spec]) => spec.group === group)])
+    .filter(([, options]) => options.length)
+    .map(([group, options]) => h('details', { class: 'group', open: group !== 'Item & Location Options', 'data-open': group !== 'Item & Location Options' ? '1' : '' },
+      h('summary', {}, group), options.map(([key, spec]) => optionRow(key, spec))));
+  const none = h('div', { class: 'muted', hidden: true }, 'No option with that name');
+  const search = (text) => {
+    const wanted = text.trim().toLowerCase();
+    let hits = 0;
+    for (const group of groups) {
+      let any = 0;
+      for (const row of group.querySelectorAll('.option')) { row.hidden = !!wanted && !row.dataset.find.includes(wanted); any += row.hidden ? 0 : 1; }
+      group.hidden = !any;
+      group.open = wanted ? any > 0 : group.dataset.open === '1';
+      hits += any;
+    }
+    none.hidden = hits > 0;
+  };
+  fill($('page-yamls'),
+    h('div', { class: 'bar sticky' }, h('button', { type: 'button', onclick: leaveYaml }, 'Back'), h('strong', { class: 'grow' }, data.game),
+      h('input', { type: 'text', placeholder: 'Find an option', 'aria-label': 'Find an option', oninput: (event) => search(event.target.value) }),
+      h('button', { class: 'primary', type: 'button', onclick: () => saveYaml(false) }, 'Save yaml')),
+    h('div', { class: 'yaml' },
+      h('datalist', { id: 'names-items' }, data.items.map((name) => h('option', { value: name }))),
+      h('datalist', { id: 'names-locations' }, data.locations.map((name) => h('option', { value: name }))),
+      h('label', { class: 'option' }, h('span', { class: 'grow' }, 'Slot name'), h('input', { type: 'text', value: edit.name, maxlength: edit.name.includes('{') ? null : 16, spellcheck: 'false', autocomplete: 'off',
+        oninput: (event) => { edit.name = event.target.value; edit.changed = true; } })),
+      h('label', { class: 'option' }, h('span', { class: 'grow' }, 'Description (optional)'), h('input', { type: 'text', value: edit.description, autocomplete: 'off',
+        oninput: (event) => { edit.description = event.target.value; edit.changed = true; } })),
+      presets.length ? h('label', { class: 'option' }, h('span', { class: 'grow' }, 'Start from a preset'),
+        h('select', { onchange: (event) => {
+          if (!event.target.value) return;
+          for (const [key, spec] of Object.entries(data.options)) {
+            if (key in edit.kept) continue;
+            if (key in data.presets[event.target.value]) edit.values[key] = structuredClone(data.presets[event.target.value][key]);
+            else if (spec.group !== 'Item & Location Options') edit.values[key] = structuredClone(spec.default);
+          }
+          edit.changed = true;
+          say(`${event.target.value} filled in`);
+          renderYamlEdit();
+        } }, h('option', { value: '' }, 'Choose'), presets.map((title) => h('option', { value: title }, title)))) : null,
+      edit.extra.length || Object.keys(edit.kept).some((key) => !(key in data.options))
+        ? h('div', { class: 'muted small' }, `Also kept from the file: ${[...edit.extra, ...Object.keys(edit.kept).filter((key) => !(key in data.options))].join(', ')}`) : null,
+      groups, none,
+      h('div', { class: 'muted small' }, `Options of version ${data.version === '0.0.0' ? 'unknown' : data.version}. Your host needs the same version of the game's world.`)));
+}
+
 // ---------------------------------------------------------------- settings
-function pathRow(label, name, value, save) {
+function pathRow(label, name, value, save, kind) {
   const input = h('input', { type: 'text', name, class: 'grow', value: value || '', spellcheck: 'false', 'aria-label': label, onchange: save });
   return h('div', { class: 'row' }, h('span', { class: 'label' }, label), input,
     S.state.app.can_browse ? h('button', { type: 'button', onclick: async () => {
-      const picked = await attempt(() => api('POST', '/api/pick', { kind: 'file', title: label, start: input.value, pattern: '*.exe' }));
+      const picked = await attempt(() => api('POST', '/api/pick', { kind: kind || 'file', title: label, start: input.value, pattern: kind ? '' : '*.exe' }));
       if (picked && picked.path) { input.value = picked.path; save(); }
     } }, 'Browse') : null);
 }
@@ -729,12 +1063,14 @@ function renderSettings() {
     h('h2', {}, 'Slots'),
     st.games.length ? h('table', {}, h('tbody', {}, st.games.map((game) => h('tr', {},
       h('td', {}, h('span', { class: 'p-player' }, game.slot)), h('td', { class: 'muted' }, game.name),
-      h('td', { class: 'tight' }, h('button', { type: 'button', onclick: () => setupDialog(game) }, 'Set up')),
+      h('td', { class: 'tight' }, h('button', { type: 'button', onclick: () => (game.setup ? checklistDialog(game) : setupDialog(game)) }, 'Set up')),
       h('td', { class: 'tight' }, h('button', { type: 'button', onclick: () => removeGame(game) }, 'Remove')))))) : null,
     S.players ? playersTable() : st.room.url ? h('div', { class: 'row' }, h('button', { type: 'button', onclick: loadPlayers }, 'Find slots in the room')) : null,
     addByName(),
 
     h('h2', {}, 'Tools'),
+    st.app.inside_archipelago ? null : pathRow('Archipelago', 'archipelago', st.app.archipelago_dir,
+      () => attempt(() => api('POST', '/api/settings', { archipelago_dir: field('archipelago').value }), 'Saved'), 'folder'),
     pathRow('Delfinovin', 'delfinovin', st.settings.tools.delfinovin, saveSettings),
     pathRow('PopTracker', 'poptracker', st.settings.tools.poptracker, saveSettings),
 

@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "id": "stardew_valley",
+  "name": "Stardew Valley",
+  "about": "The game's Archipelago mod asks for the address and slot name itself.",
+  "ap_games": [
+    "Stardew Valley"
+  ],
+  "settings": {
+    "game_exe": {
+      "label": "Game to start",
+      "hint": "StardewModdingAPI.exe",
+      "kind": "file",
+      "pattern": "*.exe",
+      "required": true
+    }
+  },
+  "address": {
+    "via": "ingame"
+  },
+  "steps": [
+    {
+      "start": "{game_exe}",
+      "cwd": "{game_exe:dir}",
+      "role": "game"
+    }
+  ],
+  "watch": {
+    "step": 0
+  },
+  "controllers": {
+    "pad": {
+      "label": "Keyboard / controller"
+    }
+  }
+}

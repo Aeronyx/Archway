@@ -92,6 +92,14 @@ def open_url(url: str) -> None:
         webbrowser.open(url)
 
 
+def open_folder(path: str) -> None:
+    """Show a folder in the system's file manager."""
+    if IS_WINDOWS:
+        os.startfile(path)  # noqa: S606 - a folder Archway made itself
+    else:
+        webbrowser.open("file://" + path)
+
+
 def find_app_browser() -> Optional[str]:
     """A Chromium-family browser that can show a page as a plain app window."""
     candidates: list[str] = []

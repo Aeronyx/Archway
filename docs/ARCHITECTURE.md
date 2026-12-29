@@ -227,3 +227,17 @@ Not yet tested:
 - **More than one room**, and a room picker.
 - **`archipelago://` links** as a launch method for clients that support them.
 - **Linux and macOS.**
+
+## Several rooms, and files from the room page
+
+- The settings hold a list of rooms, each with its own address, seed and games. One is active, and the page only shows that one. A version 1 file is read as one room and copied to `archway.json.v1` before it is rewritten.
+- Pasting a link to another multiworld adds a room. A typed address that turns out to be another multiworld's is refused, with "Add as new room" on offer. "Save anyway" on such an address forgets the old seed and link.
+- Patch files are found through the room page's table (`/dl_patch/...`), not the API: its `/slot_file/...` links do not work for games the site does not know. A file is only saved if its manifest names the right slot. They go to `archway-files/<room id>/` next to the settings file.
+- A profile setting called `patch` is what gets filled in. `"address": {"via": "ingame"}` marks a game where the player types the address; the page offers copy buttons.
+
+## Setup checklists
+
+- What each game needs is data: `archway/data/setup/<profile id>.json`, or `"setup"` in a player's own profile. `setup.py` lists the kinds of check. It only reads; it never installs or changes anything.
+- Items Archway cannot see (a BIOS, a switch inside a game) are ticked by the player and kept per profile under `ticked` in the settings.
+- A game added to another room takes over the paths it was given before, except the patch file.
+- Not checked yet: whether an installed world is the same version the room was generated with.

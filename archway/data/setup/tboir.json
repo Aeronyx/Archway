@@ -1,0 +1,54 @@
+[
+  {
+    "id": "archipelago",
+    "label": "Archipelago",
+    "check": {
+      "archipelago": true
+    },
+    "note": "Install it, then choose its folder under Settings if Archway does not find it.",
+    "link": "https://github.com/ArchipelagoMW/Archipelago/releases/tag/0.6.7"
+  },
+  {
+    "id": "world",
+    "label": "Archipelago world",
+    "check": {
+      "world": "tboir"
+    },
+    "link": "https://github.com/NaveTK/Archipelago/releases",
+    "note": "Use the same version as your host. Double-click tboir.apworld to install it, then restart Archipelago."
+  },
+  {
+    "id": "game",
+    "label": "The Binding of Isaac: Rebirth",
+    "check": {
+      "steam": 250900
+    },
+    "note": "All DLC up to Repentance is needed too.",
+    "link": "https://store.steampowered.com/app/250900/The_Binding_of_Isaac_Rebirth/",
+    "link_text": "Steam page"
+  },
+  {
+    "id": "mod",
+    "label": "Mod: The Archipelago of Isaac",
+    "note": "Press Subscribe on its Workshop page.",
+    "check": {
+      "files": [
+        "{game}/../../workshop/content/250900/3640861678"
+      ]
+    },
+    "link": "https://steamcommunity.com/sharedfiles/filedetails/?id=3640861678",
+    "link_text": "Workshop"
+  },
+  {
+    "id": "enabled",
+    "label": "Mod switched on",
+    "note": "In the game, open Mods and enable The Archipelago of Isaac."
+  },
+  {
+    "id": "save",
+    "label": "A save with the final bosses unlocked",
+    "note": "No such save? This tool installs a finished one.",
+    "link": "https://github.com/Zamiell/isaac-save-installer/",
+    "link_text": "Save tool"
+  }
+]

@@ -1,0 +1,46 @@
+[
+  {
+    "id": "rom",
+    "label": "Your own Super Mario 64 ROM (USA)",
+    "note": "Needed once, to build the game."
+  },
+  {
+    "id": "exe",
+    "label": "The built game",
+    "check": {
+      "setting": "exe"
+    },
+    "note": "Build it once with the guide, then choose sm64.us.f3dex2e.exe.",
+    "link": "https://github.com/Aeronyx/Archway/blob/main/docs/GAMES.md",
+    "link_text": "Guide"
+  },
+  {
+    "id": "runtime",
+    "label": "Runtime DLL folder",
+    "check": {
+      "setting": "runtime_path"
+    },
+    "optional": true,
+    "note": "Only if Windows says a DLL is missing: the mingw64\\bin folder used to build the game."
+  },
+  {
+    "id": "poptracker",
+    "label": "PopTracker",
+    "check": {
+      "tool": "poptracker"
+    },
+    "optional": true,
+    "note": "Unzip it, then choose poptracker.exe.",
+    "link": "https://github.com/black-sliver/PopTracker/releases/latest"
+  },
+  {
+    "id": "pack",
+    "label": "Tracker pack",
+    "check": {
+      "pack": "pharware-sm64-pack"
+    },
+    "optional": true,
+    "link": "https://github.com/ThePhar/APSM64TrackerPack/releases/latest",
+    "note": "Put the .zip in the packs folder next to poptracker.exe, without unzipping it."
+  }
+]

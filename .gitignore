@@ -26,7 +26,11 @@ hub/_downloads/
 __pycache__/
 *.pyc
 build/
+dist/
 # a player's own settings, cache and profiles, if kept inside a checkout
 /archway.json
 /archway-cache/
 /archway-profiles/
+
+# local tests against a copy of Archipelago
+_sandbox/

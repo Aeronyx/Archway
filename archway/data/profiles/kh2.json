@@ -1,0 +1,59 @@
+{
+  "schema": 1,
+  "id": "kh2",
+  "name": "Kingdom Hearts 2",
+  "about": "The seed is a mod for OpenKH Mod Manager, which builds and starts the game. Archway fetches the seed, then opens Mod Manager and the KH2 Client; the client takes no arguments.",
+  "ap_games": [
+    "Kingdom Hearts 2"
+  ],
+  "settings": {
+    "mod_manager": {
+      "label": "OpenKH Mod Manager",
+      "hint": "OpenKh.Tools.ModsManager.exe",
+      "kind": "file",
+      "pattern": "*.exe",
+      "required": true
+    },
+    "patch": {
+      "label": "Seed file",
+      "hint": "the .zip for your slot",
+      "kind": "file",
+      "pattern": "*.zip"
+    },
+    "tracker_exe": {
+      "label": "PopTracker",
+      "kind": "file",
+      "pattern": "*.exe"
+    }
+  },
+  "address": {
+    "via": "prefill"
+  },
+  "steps": [
+    {
+      "start": "{mod_manager}",
+      "cwd": "{mod_manager:dir}",
+      "role": "game"
+    },
+    {
+      "start": "{ap_launcher}",
+      "args": [
+        "KH2 Client"
+      ],
+      "cwd": "{ap_dir}"
+    }
+  ],
+  "watch": {
+    "step": 0
+  },
+  "controllers": {
+    "pad": {
+      "label": "Keyboard / controller"
+    }
+  },
+  "tracker": {
+    "kind": "poptracker",
+    "pack": "kingdom hearts 2_ap",
+    "variant": "map_vertical"
+  }
+}

@@ -1,0 +1,60 @@
+{
+  "schema": 1,
+  "id": "metroidprime",
+  "name": "Metroid Prime",
+  "about": "Your ISO, patched by the Metroid Prime Client, which then starts the emulator. The client does not read the address from the patch file, so it is passed on the command line.",
+  "ap_games": [
+    "Metroid Prime"
+  ],
+  "settings": {
+    "patch": {
+      "label": "Patch file",
+      "hint": "the .apmp1 file for your slot",
+      "kind": "file",
+      "pattern": "*.apmp1",
+      "required": true
+    },
+    "tracker_exe": {
+      "label": "PopTracker",
+      "kind": "file",
+      "pattern": "*.exe"
+    }
+  },
+  "address": {
+    "via": "args"
+  },
+  "steps": [
+    {
+      "start": "{ap_launcher}",
+      "args": [
+        "{patch}",
+        "--",
+        "--connect",
+        "{address}",
+        {
+          "if": "password",
+          "args": [
+            "--password",
+            "{password}"
+          ]
+        }
+      ],
+      "cwd": "{ap_dir}",
+      "role": "game"
+    }
+  ],
+  "tracker": {
+    "kind": "poptracker",
+    "pack": "MetroidPrime-Archipelago-lilDavid",
+    "variant": "standard"
+  },
+  "controllers": {
+    "pad": {
+      "label": "Keyboard / controller"
+    },
+    "gamecube": {
+      "label": "GameCube adapter",
+      "bridge": "delfinovin"
+    }
+  }
+}

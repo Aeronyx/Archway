@@ -70,7 +70,9 @@ class ConfigTests(Sandbox):
 class ProfileTests(Sandbox):
     def test_built_in_profiles_load_and_match(self) -> None:
         self.assertEqual(self.profiles.problems, [])
-        self.assertEqual(set(self.profiles.all), {"sm64ex", "sotn", "tboir", "ap_patch", "ap_component"})
+        self.assertEqual(set(self.profiles.all), {"sm64ex", "sotn", "tboir", "metroidprime", "kh2", "ap_ingame",
+                                                  "monster_sanctuary", "skul", "crosscode", "stardew_valley",
+                                                  "ap_patch", "ap_component"})
         self.assertEqual(self.profiles.match("Super Mario 64"), "sm64ex")
         self.assertEqual(self.profiles.match("Symphony of the Night"), "sotn")
         self.assertIsNone(self.profiles.match("Some Other Game"))
@@ -491,6 +493,8 @@ class PlayTests(HubSandbox, unittest.IsolatedAsyncioTestCase):
         _program, arguments, start_in = alone.shortcut_command()
         self.assertEqual(arguments, ["-m", "archway"])
         self.assertTrue(os.path.isdir(os.path.join(start_in, "archway")))
+        with mock.patch.object(sys, "frozen", True, create=True):                # Archway.exe starts itself
+            self.assertEqual(alone.shortcut_command(), (sys.executable, [], os.path.dirname(sys.executable)))
         made: list = []
         with mock.patch.object(system, "create_shortcut", lambda *args: made.append(args) or "Archway.lnk"):
             self.assertEqual(alone.make_shortcut(), "Archway.lnk")

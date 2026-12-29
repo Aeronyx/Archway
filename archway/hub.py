@@ -7,6 +7,7 @@ to start: it names a game, and the hub plans the launch from the game's profile.
 from __future__ import annotations
 
 import asyncio
+import copy
 import logging
 import os
 import pkgutil
@@ -15,7 +16,7 @@ import time
 import uuid
 from typing import Any, Optional
 
-from . import __version__, room as roomlib, system
+from . import __version__, patches, room as roomlib, setup, system, yamls
 from .apclient import DataPackage
 from .config import Config, ConfigError
 from .feed import FeedError, FeedService
@@ -65,7 +66,15 @@ class Hub:
         self._adapter_checked = 0.0
         self._tasks: set = set()
         self._launching: dict[str, str] = {}          # game id -> what is happening right now
+        self._fetching: set = set()                   # game ids whose file is being downloaded
+        self._stranger = ""                           # last address refused as another multiworld's
         self._clients: Optional[list[str]] = None
+        self._book: Optional[yamls.OptionBook] = None # the options for the yaml maker, read when first needed
+        self._setup: dict[str, Optional[dict]] = {}   # game id -> how far its setup checklist is
+        for room in config.rooms:                     # a game that has got a profile of its own since it was added
+            for game in room["games"]:
+                if game["profile"] == "ap_ingame":
+                    game["profile"] = profiles.match(game["ap_game"]) or "ap_ingame"
 
     # ------------------------------------------------------------------ small helpers
     @staticmethod
@@ -108,20 +117,46 @@ class Hub:
     def room_view(self) -> dict:
         room = self.config.room
         return {
+            "id": room["id"], "label": self.room_label(room),
             "address": room.get("address", ""), "url": room.get("url", ""),
             "has_password": bool(room.get("password")), "knows_seed": bool(room.get("seed")),
             "state": self.room["state"], "detail": self.room["detail"],
             "checked_at": self.room["checked_at"], "busy": self.room["busy"],
         }
 
+    @staticmethod
+    def room_label(room: dict) -> str:
+        """What tells one room from another: whose slots are in it."""
+        slots = list(dict.fromkeys(game["slot"] for game in room["games"]))
+        return ", ".join(slots) or room["address"] or "New room"
+
+    def rooms_view(self) -> list[dict]:
+        return [{"id": room["id"], "label": self.room_label(room), "address": room["address"], "url": room["url"],
+                 "active": room is self.config.room} for room in self.config.rooms]
+
+    def room_folder(self, room: dict) -> str:
+        """Where this room's downloaded files are kept; "" for a room without a link."""
+        urls = roomlib.parse_room_url(room["url"])
+        return os.path.join(os.path.dirname(self.config.path), "archway-files", urls.room_id) if urls else ""
+
+    @staticmethod
+    def game_name(game: dict, profile: Optional[dict]) -> str:
+        if profile and len(profile["ap_games"]) == 1:
+            return profile["name"]
+        return game.get("ap_game") or (profile["name"] if profile else game.get("profile", ""))   # a shared profile
+
     def game_view(self, game: dict) -> dict:
         profile = self.profiles.get(game.get("profile", ""))
         view: dict[str, Any] = {
             "id": game["id"], "slot": game["slot"], "profile": game.get("profile", ""),
-            "name": profile["name"] if profile else game.get("profile", ""),
+            "name": self.game_name(game, profile),
             "problems": self.launcher.problems(game, profile),
             "running": self.launcher.running(game["id"]),
             "starting": self._launching.get(game["id"], ""),
+            "fetching": game["id"] in self._fetching,
+            "takes_file": bool(profile and "patch" in profile.get("settings", {})),
+            "connects_in_game": bool(profile and profile["address"].get("via") == "ingame"),
+            "setup": self._setup.get(game["id"]),
             "settings": game.get("settings", {}),
             "settings_schema": profile.get("settings", {}) if profile else {},
             "tracker": {"kind": "none"},
@@ -161,6 +196,7 @@ class Hub:
                     "clients": self.archipelago_clients(),
                     "profile_problems": self.profiles.problems},
             "room": self.room_view(),
+            "rooms": self.rooms_view(),
             "devices": {"gamecube_adapter": self.adapter},
             "games": [self.game_view(g) for g in self.config.games],
             "profiles": self.profiles.summary(),
@@ -172,7 +208,91 @@ class Hub:
         }
 
     def _publish_games(self) -> None:
-        self.publish("games", {"games": [self.game_view(g) for g in self.config.games]})
+        self.publish("games", {"games": [self.game_view(g) for g in self.config.games], "rooms": self.rooms_view()})
+
+    # ------------------------------------------------------------------ player yamls
+    @property
+    def book(self) -> "yamls.OptionBook":
+        if self._book is None:
+            self._book = yamls.OptionBook()
+        return self._book
+
+    @property
+    def yaml_folder(self) -> str:
+        return os.path.join(os.path.dirname(self.config.path), "archway-yamls")
+
+    def yaml_files(self) -> list[dict]:
+        """The yamls made here, newest first."""
+        try:
+            found = [entry for entry in os.scandir(self.yaml_folder)
+                     if entry.name.lower().endswith((".yaml", ".yml")) and entry.is_file()]
+        except OSError:
+            return []
+        found.sort(key=lambda entry: entry.stat().st_mtime, reverse=True)
+        return [{"name": entry.name, "path": entry.path} for entry in found]
+
+    @staticmethod
+    def _read_yaml(path: str) -> str:
+        if not path.lower().endswith((".yaml", ".yml")):
+            raise HttpError(400, "Choose a .yaml file.", "input")
+        try:
+            with open(path, "rb") as handle:
+                raw = handle.read(1024 * 1024 + 1)
+        except OSError as exc:
+            raise HttpError(409, "That file could not be opened.", "file") from exc
+        if len(raw) > 1024 * 1024:
+            raise HttpError(409, "That file is too large to be a player yaml.", "file")
+        try:
+            return raw.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise HttpError(409, "That file is not saved as UTF-8 text.", "file") from exc
+
+    def yaml_open(self, path: str) -> dict:
+        try:
+            return {**yamls.opened(self.book, self._read_yaml(path)), "source": path}
+        except yamls.YamlProblem as exc:
+            raise HttpError(409, str(exc), "yaml") from exc
+
+    def yaml_save(self, body: dict) -> dict:
+        """Write the yaml into Archway's own folder. A yaml opened from elsewhere is left as it was."""
+        key, source = str(body.get("id", "")), str(body.get("source") or "")
+        values = body.get("values")
+        if key not in self.book.games or not isinstance(values, dict):
+            raise HttpError(400, "Pick a game first.", "input")
+        name = str(body.get("name", ""))
+        try:
+            document = yamls.parse(self._read_yaml(source)) if source else None
+            text = yamls.build(self.book, key, name, str(body.get("description", "")), values, document)
+        except yamls.YamlProblem as exc:
+            raise HttpError(409, str(exc), "yaml") from exc
+        file = patches.safe_name(name.strip(), "player") + ".yaml"
+        path = os.path.join(self.yaml_folder, file)
+        ours = source and os.path.normcase(os.path.abspath(source)) == os.path.normcase(os.path.abspath(path))
+        if os.path.exists(path) and not ours and not body.get("replace"):
+            raise HttpError(409, f"You already have a {file}.", "exists")
+        try:
+            patches.save(self.yaml_folder, file, text.encode("utf-8"))
+        except OSError as exc:
+            raise HttpError(500, f"Could not save the yaml: {exc}") from exc
+        return {"path": path, "file": file}
+
+    # ------------------------------------------------------------------ setup checklists
+    async def checklist(self, game: dict) -> list[dict]:
+        profile = self.profiles.get(game.get("profile", ""))
+        if not profile or not profile.get("setup"):
+            return []
+        checker = setup.Checker(self.launcher, copy.deepcopy(game), profile,
+                                list(self.config.data["ticked"].get(profile["id"], [])))
+        rows = await asyncio.to_thread(lambda: checker.run())
+        self._setup[game["id"]] = setup.count(rows)
+        return rows
+
+    async def refresh_setup(self) -> None:
+        before = dict(self._setup)
+        for game in list(self.config.games):
+            await self.checklist(game)
+        if self._setup != before:
+            self._publish_games()
 
     def archipelago_clients(self) -> list[str]:
         """The clients this Archipelago install lists in its launcher, for the generic profile's name box."""
@@ -194,6 +314,8 @@ class Hub:
         if self.inside_archipelago:
             return self.launcher.ap_launcher, ["Archway", *(["--", *extra] if extra else [])], self.ap_dir
         program = sys.executable
+        if getattr(sys, "frozen", False):              # Archway.exe
+            return program, extra, os.path.dirname(program)
         windowless = os.path.join(os.path.dirname(program), "pythonw.exe")
         if system.IS_WINDOWS and os.path.isfile(windowless):
             program = windowless                       # no console window behind the launcher
@@ -220,7 +342,7 @@ class Hub:
         return system.create_shortcut("Archway", program, arguments, start_in, icon, SHORTCUT_ABOUT, folder)
 
     def _publish_room(self) -> None:
-        self.publish("room", {"room": self.room_view()})
+        self.publish("room", {"room": self.room_view(), "rooms": self.rooms_view()})
 
     # ------------------------------------------------------------------ the room
     def _set_room(self, state: str, detail: str = "", busy: bool = False) -> None:
@@ -315,23 +437,82 @@ class Hub:
             self._set_room(outcome, detail)
             return self.room_view()
 
-    async def room_set(self, text: str, force: bool = False) -> dict:
-        """The player typed a port, an address, or pasted the room page link."""
+    def _may_leave_room(self) -> None:
+        if self._launching:
+            raise HttpError(409, "Wait until the game has started.", "busy")
+        if self._room_lock.locked() and self.room["state"] == "waking":
+            raise HttpError(409, "Wait until the room is awake.", "busy")
+
+    async def _show_room(self, room: dict) -> None:
+        """Make this the room the page is about. Games already running are still watched."""
+        await self.feed.forget()
+        self.config.data["active"] = room["id"]
+        self._stranger = ""
+        self.room.update({"state": "unknown", "detail": "", "checked_at": 0.0, "busy": False})
+        self._save()
+        self.publish("hello", {"state": self.snapshot()})
+        self._spawn(self.refresh_setup())
+
+    async def room_activate(self, room_id: str) -> dict:
+        room = self.config.find_room(room_id)
+        if not room:
+            raise HttpError(404, "no such room")
+        self._may_leave_room()
+        async with self._room_lock:
+            if room is not self.config.room:
+                await self._show_room(room)
+        if room["address"] or room["url"]:
+            self._spawn(self.room_check(find=False))
+        if self.config.data["feed"].get("auto_connect") and room["games"]:
+            self._spawn(self._auto_feed())
+        return self.room_view()
+
+    async def room_remove(self, room_id: str) -> dict:
+        room = self.config.find_room(room_id)
+        if not room:
+            raise HttpError(404, "no such room")
+        if any(self.launcher.running(game["id"]) for game in room["games"]):
+            raise HttpError(409, "A game of that room is still running.", "running")
+        self._may_leave_room()
+        async with self._room_lock:
+            shown = room is self.config.room
+            self.config.remove_room(room_id)
+            if shown:
+                await self._show_room(self.config.room)
+            else:
+                self._save()
+                self._publish_room()
+        return {"removed": room_id}
+
+    async def room_set(self, text: str, force: bool = False, as_new: bool = False) -> dict:
+        """The player typed a port, an address, or pasted a room page link.
+
+        A link to another room, or an address the player says is another room's
+        (as_new), becomes a room of its own; the one shown now is kept."""
+        self._may_leave_room()
         room = self.config.room
         urls = roomlib.parse_room_url(text)
         if urls:
+            known = self.config.room_by_url(urls.page)
+            if known and known is not room:
+                return await self.room_activate(known["id"])
             async with self._room_lock:
+                before = dict(self.room)
                 self._set_room("finding", "Looking the room up", busy=True)
-                host = (roomlib.split_address(room.get("address", "")) or (urls.host, 0))[0]
+                here = not room["address"] or room["url"] == urls.page
+                host = ((roomlib.split_address(room["address"]) if here else None) or (urls.host, 0))[0]
                 found = await roomlib.find_room(urls, ap_host=host, expected_seed="",
                                                 wake_seconds=self.wake_seconds, poll_seconds=self.poll_seconds,
                                                 progress=self._room_progress)
                 if not found:
-                    self._set_room(self.room["state"] if room.get("address") else roomlib.UNREACHABLE,
-                                   "No room found through that link")
-                    raise HttpError(409, "No room found through that link. It was not saved.", "room")
-                if room.get("url") != urls.page:
-                    room["seed"] = ""                         # a different room page: learn its multiworld afresh
+                    self.room.update(before)
+                    self._publish_room()
+                    raise HttpError(409, "No room found through that link. It was not saved.", "link")
+                empty = not (room["url"] or room["address"])
+                same = not room["url"] and room["seed"] and room["seed"] == found.probe.seed
+                if room["url"] != urls.page and not empty and not same:
+                    room = self.config.add_room(url=urls.page)      # another multiworld: a room of its own
+                    await self._show_room(room)
                 room["url"] = urls.page
                 self._save()
                 await self._adopt_address(found.address)
@@ -344,6 +525,8 @@ class Hub:
             raise HttpError(400, "That is not a port, an address or a room link.", "input")
         async with self._room_lock:
             if force:
+                if address == self._stranger:                # the player knows better: forget the old multiworld
+                    room["seed"] = room["url"] = ""
                 await self._adopt_address(address)
                 self._set_room("unknown", "Saved without testing")
                 return self.room_view()
@@ -351,15 +534,77 @@ class Hub:
             self._set_room("checking", f"Testing {address}", busy=True)
             result = await roomlib.probe(address)
             outcome = roomlib.verdict(result, room.get("seed", ""))
+            if as_new and outcome == roomlib.OTHER_ROOM:
+                room = self.config.add_room(address=address, seed=result.seed or "")
+                await self._show_room(room)
+                self._room_ok(result, roomlib.OK)
+                return self.room_view()
             if outcome in (roomlib.UNREACHABLE, roomlib.OTHER_ROOM):
                 self.room.update(before)
                 self._publish_room()
                 if outcome == roomlib.UNREACHABLE:
                     raise HttpError(409, f"No answer at {address} ({result.why}).", "room")
-                raise HttpError(409, f"{address} belongs to a different multiworld.", "room")
+                self._stranger = address
+                raise HttpError(409, f"{address} belongs to a different multiworld.", "other-room")
             await self._adopt_address(address)
             self._room_ok(result, outcome)
             return self.room_view()
+
+    # ------------------------------------------------------------------ files from the room page
+    async def fetch_files(self, game_ids: list[str], again: bool = False) -> dict[str, str]:
+        """Download the patch file of each of these games. Returns game id -> what went wrong, if anything.
+
+        A game that already has its file is left alone unless the player asks again.
+        One whose slot has no file on the room page simply needs none."""
+        room = self.config.room
+        folder, urls = self.room_folder(room), roomlib.parse_room_url(room["url"])
+        games = []
+        for game_id in game_ids:
+            game = self.config.game(game_id)
+            profile = self.profiles.get(game.get("profile", "")) if game else None
+            if not profile or "patch" not in profile.get("settings", {}) or game_id in self._fetching:
+                continue
+            if again or not os.path.isfile(str(game["settings"].get("patch") or "")):
+                games.append(game)
+        if not games:
+            return {}
+        if not urls:
+            return {game["id"]: "Save the room link first." for game in games}
+        self._fetching.update(game["id"] for game in games)
+        self._publish_games()
+        problems: dict[str, str] = {}
+        try:
+            links = await roomlib.slot_files(urls)
+            for game in games:
+                if links is None:
+                    problems[game["id"]] = "The room page did not answer."
+                    continue
+                link = links.get(game["slot"])
+                if not link:
+                    if again:
+                        problems[game["id"]] = f"The room has no file for {game['slot']}."
+                    continue
+                try:
+                    content, name = await roomlib.download(link)
+                    patches.check(content, game["slot"])
+                    name = patches.safe_name(name, f"{game['slot']}.zip")
+                    game["settings"]["patch"] = await asyncio.to_thread(patches.save, folder, name, content)
+                except patches.PatchError as exc:
+                    problems[game["id"]] = f"{game['slot']}: {exc}"
+                except (OSError, ValueError) as exc:           # URLError is an OSError
+                    log.warning("could not fetch the file of %s: %s", game["id"], exc)
+                    problems[game["id"]] = f"Could not download the file of {game['slot']}."
+            self._save()
+        finally:
+            self._fetching.difference_update(game["id"] for game in games)
+            self._publish_games()
+            self._spawn(self.refresh_setup())
+        return problems
+
+    async def _fetch_quietly(self, game_ids: list[str]) -> None:
+        problems = await self.fetch_files(game_ids)
+        if problems:
+            self.publish("toast", {"level": "warn", "text": next(iter(problems.values()))})
 
     async def ensure_room(self) -> None:
         """Before anything connects: make sure the saved address is the room, finding it if need be."""
@@ -384,6 +629,7 @@ class Hub:
     async def startup(self) -> None:
         """First look at the world. The room is only probed, never woken, until the player wants to play."""
         self._spawn(self.refresh_devices())
+        self._spawn(self.refresh_setup())
         if self.config.room.get("address") or self.config.room.get("url"):
             self._spawn(self.room_check(find=False))
         if self.config.data["feed"].get("auto_connect") and self.config.games:
@@ -481,7 +727,14 @@ class Hub:
 
         async def room_set(request: Request) -> Response:
             body = request.json()
-            return json_response(await self.room_set(str(body.get("text", "")), bool(body.get("force"))))
+            return json_response(await self.room_set(str(body.get("text", "")), bool(body.get("force")),
+                                                     bool(body.get("as_new"))))
+
+        async def room_open(request: Request) -> Response:
+            return json_response(await self.room_activate(request.params[0]))
+
+        async def room_remove(request: Request) -> Response:
+            return json_response(await self.room_remove(request.params[0]))
 
         async def room_password(request: Request) -> Response:
             self.config.room["password"] = str(request.json().get("password", ""))
@@ -497,9 +750,44 @@ class Hub:
             if not status.answered:
                 raise HttpError(409, "The Archipelago site did not answer.", "room")
             mine = self.config.slot_names()
-            return json_response({"players": [
-                {"slot": name, "game": game, "profile": self.profiles.match(game) or "", "added": name in mine}
-                for name, game in status.players]})
+            players = []
+            for number, (name, game) in enumerate(status.players, 1):
+                known = self.profiles.match(game)
+                players.append({"slot": name, "game": game, "added": name in mine, "known": bool(known),
+                                "profile": known or ("ap_patch" if number in status.with_file else "ap_component")})
+            return json_response({"players": players})
+
+        async def games_pick(request: Request) -> Response:
+            """Add several of the room's slots at once, and fetch the files they need."""
+            wanted = request.json().get("slots")
+            wanted = [w for w in wanted if isinstance(w, dict)] if isinstance(wanted, list) else []
+            picks = [(str(w.get("profile", "")), str(w.get("slot", "")).strip(), str(w.get("game", ""))) for w in wanted]
+            if not picks or any(not self.profiles.get(profile) or not slot for profile, slot, _game in picks):
+                raise HttpError(400, "Pick at least one slot.", "input")
+            mine = self.config.slot_names()
+            added = [self.config.add_game(profile, slot, game)["id"]
+                     for profile, slot, game in picks if slot not in mine]
+            self._save()
+            self._publish_games()
+            self._publish_room()
+            self._spawn(self.refresh_setup())
+            if self.config.room["url"]:
+                self._spawn(self._fetch_quietly(added))
+            return json_response({"added": added})
+
+        async def game_fetch(request: Request) -> Response:
+            game = game_or_404(request)
+            problems = await self.fetch_files([game["id"]], again=True)
+            if problems:
+                raise HttpError(409, problems[game["id"]], "file")
+            return json_response(self.game_view(game))
+
+        async def game_folder(request: Request) -> Response:
+            path = str(game_or_404(request).get("settings", {}).get("patch") or "")
+            if not os.path.isfile(path):
+                raise HttpError(409, "There is no file yet.", "file")
+            await asyncio.to_thread(system.open_folder, os.path.dirname(path))
+            return json_response({"path": path})
 
         async def game_add(request: Request) -> Response:
             body = request.json()
@@ -508,6 +796,7 @@ class Hub:
                 raise HttpError(400, "Give the slot name.", "input")
             game = self.config.add_game(profile, slot)
             self._save()
+            await self.checklist(game)
             self._publish_games()
             return json_response(self.game_view(game))
 
@@ -532,8 +821,25 @@ class Hub:
                     if name in body["settings"]:
                         game.setdefault("settings", {})[name] = str(body["settings"][name]).strip().strip('"')
             self._save()
+            await self.checklist(game)
             self._publish_games()
             return json_response(self.game_view(game))
+
+        async def game_setup(request: Request) -> Response:
+            """The game's checklist, looked up afresh; {"tick": item, "on": bool} ticks an item first."""
+            game, body = game_or_404(request), request.json()
+            if "tick" in body:
+                ticked = self.config.data["ticked"].setdefault(game["profile"], [])
+                item = str(body["tick"])
+                known = (self.profiles.get(game["profile"]) or {}).get("setup", [])
+                if item in ticked:
+                    ticked.remove(item)
+                if body.get("on") and any(entry["id"] == item for entry in known):
+                    ticked.append(item)
+                self._save()
+            items = await self.checklist(game)
+            self._publish_games()
+            return json_response({"items": items, "game": self.game_view(game)})
 
         async def make_plan(game: dict, tracker_only: bool) -> Any:
             room = self.config.room
@@ -573,6 +879,26 @@ class Hub:
                     self.publish("launch", {"game": game["id"], "text": ""})
                     self._publish_games()
             return json_response({"started": True, "plan": plan.as_dict()})
+
+        async def yaml_list(_request: Request) -> Response:
+            return json_response({"games": self.book.catalog(), "files": self.yaml_files(), "folder": self.yaml_folder})
+
+        async def yaml_options(request: Request) -> Response:
+            data = self.book.games.get(request.params[0])
+            if not data:
+                raise HttpError(404, "no options for that game")
+            return json_response(data)
+
+        async def yaml_open(request: Request) -> Response:
+            return json_response(await asyncio.to_thread(self.yaml_open, str(request.json().get("path", ""))))
+
+        async def yaml_save(request: Request) -> Response:
+            return json_response(await asyncio.to_thread(self.yaml_save, request.json()))
+
+        async def yaml_folder(_request: Request) -> Response:
+            os.makedirs(self.yaml_folder, exist_ok=True)
+            await asyncio.to_thread(system.open_folder, self.yaml_folder)
+            return json_response({"path": self.yaml_folder})
 
         async def app_show(_request: Request) -> Response:
             """A second start of Archway asks the running one how to show itself."""
@@ -626,9 +952,17 @@ class Hub:
                 for name in ("delfinovin", "poptracker"):
                     if name in body["tools"]:
                         self.config.tools[name] = str(body["tools"][name]).strip().strip('"')
+            if "archipelago_dir" in body and not self.inside_archipelago:
+                folder = str(body["archipelago_dir"]).strip().strip('"')
+                if folder and not os.path.isfile(os.path.join(folder, os.path.basename(self.launcher.ap_launcher))):
+                    raise HttpError(400, "Archipelago's launcher is not in that folder.", "input")
+                self.config.data["archipelago_dir"] = folder
+                if folder:
+                    self.ap_dir = self.launcher.ap_dir = folder
             self._save()
             self.publish("settings", {"settings": {"feed": self.config.data["feed"], "tools": self.config.tools}})
             self._publish_games()
+            await self.refresh_setup()
             return json_response({"saved": True})
 
         async def config_get(_request: Request) -> Response:
@@ -651,10 +985,21 @@ class Hub:
         server.add("POST", "/api/room/set", room_set)
         server.add("POST", "/api/room/password", room_password)
         server.add("POST", "/api/room/players", room_players)
+        server.add("POST", r"/api/rooms/([a-z0-9\-]+)/open", room_open)
+        server.add("POST", r"/api/rooms/([a-z0-9\-]+)/remove", room_remove)
         server.add("POST", "/api/games", game_add)
+        server.add("POST", "/api/games/pick", games_pick)
+        server.add("POST", r"/api/games/([a-z0-9\-]+)/fetch", game_fetch)
+        server.add("POST", r"/api/games/([a-z0-9\-]+)/folder", game_folder)
         server.add("POST", r"/api/games/([a-z0-9\-]+)/remove", game_remove)
         server.add("POST", r"/api/games/([a-z0-9\-]+)/options", game_options)
+        server.add("POST", r"/api/games/([a-z0-9\-]+)/setup", game_setup)
         server.add("POST", r"/api/games/([a-z0-9\-]+)/play", game_play)
+        server.add("GET", "/api/yaml", yaml_list)
+        server.add("GET", r"/api/yaml/options/([a-z0-9_]+)", yaml_options)
+        server.add("POST", "/api/yaml/open", yaml_open)
+        server.add("POST", "/api/yaml/save", yaml_save)
+        server.add("POST", "/api/yaml/folder", yaml_folder)
         server.add("POST", "/api/app/show", app_show)
         server.add("POST", "/api/app/shortcut", app_shortcut)
         server.add("POST", "/api/pick", pick)

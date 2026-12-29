@@ -1,0 +1,48 @@
+[
+  {
+    "id": "game",
+    "label": "Skul: The Hero Slayer",
+    "check": {
+      "steam": 1147560
+    },
+    "note": "Not found through Steam. Tick this if you have it from another shop.",
+    "link": "https://store.steampowered.com/app/1147560/Skul_The_Hero_Slayer/",
+    "link_text": "Steam page"
+  },
+  {
+    "id": "loader",
+    "label": "Mod: BepInExPack Skul",
+    "note": "Easiest with Thunderstore Mod Manager or r2modman.",
+    "check": {
+      "files": [
+        "{game}/BepInEx/core/BepInEx.Preloader.dll",
+        "%APPDATA%/Thunderstore Mod Manager/DataFolder/SkulTheHeroSlayer/profiles/*/BepInEx/core/BepInEx.Preloader.dll",
+        "%APPDATA%/r2modmanPlus-local/SkulTheHeroSlayer/profiles/*/BepInEx/core/BepInEx.Preloader.dll"
+      ]
+    },
+    "link": "https://thunderstore.io/c/skul-the-hero-slayer/p/BepInEx/BepInExPack_Skul/"
+  },
+  {
+    "id": "mod",
+    "label": "Mod: SkulAPMod",
+    "note": "Install it the same way.",
+    "check": {
+      "files": [
+        "{game}/BepInEx/plugins/SkulAPMod.dll",
+        "{game}/BepInEx/plugins/*/SkulAPMod.dll",
+        "%APPDATA%/Thunderstore Mod Manager/DataFolder/SkulTheHeroSlayer/profiles/*/BepInEx/plugins/*/SkulAPMod.dll",
+        "%APPDATA%/r2modmanPlus-local/SkulTheHeroSlayer/profiles/*/BepInEx/plugins/*/SkulAPMod.dll"
+      ]
+    },
+    "link": "https://thunderstore.io/c/skul-the-hero-slayer/p/Jeffdev/SkulAPMod/"
+  },
+  {
+    "id": "start",
+    "label": "Game to start",
+    "check": {
+      "setting": "game_exe"
+    },
+    "note": "Only if the mods are in the game's own folder. With a mod manager, press Start modded there instead.",
+    "optional": true
+  }
+]

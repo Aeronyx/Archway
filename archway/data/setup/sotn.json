@@ -1,0 +1,78 @@
+[
+  {
+    "id": "archipelago",
+    "label": "Archipelago",
+    "check": {
+      "archipelago": true
+    },
+    "note": "Install it, then choose its folder under Settings if Archway does not find it.",
+    "link": "https://github.com/ArchipelagoMW/Archipelago/releases/tag/0.6.7"
+  },
+  {
+    "id": "world",
+    "label": "Archipelago world",
+    "check": {
+      "world": "sotn"
+    },
+    "link": "https://github.com/fdelduque/Archipelago/releases",
+    "note": "Use the same version as your host. Double-click sotn.apworld to install it, then restart Archipelago."
+  },
+  {
+    "id": "disc",
+    "label": "Your own disc image, Track 1 (USA .bin)",
+    "check": {
+      "host": "sotn_settings.rom_file"
+    },
+    "note": "Archipelago asks for it the first time you play. Tick this once you have it."
+  },
+  {
+    "id": "audio",
+    "label": "Your own disc image, Track 2 (audio .bin)",
+    "check": {
+      "host": "sotn_settings.audio_file"
+    },
+    "note": "Asked for right after Track 1; watch the title of the window."
+  },
+  {
+    "id": "bizhawk",
+    "label": "BizHawk 2.9.1",
+    "check": {
+      "host": "bizhawkclient_options.emuhawk_path"
+    },
+    "note": "Unzip it. Archipelago asks for EmuHawk.exe the first time you play.",
+    "link": "https://github.com/TASEmulators/BizHawk/releases/tag/2.9.1"
+  },
+  {
+    "id": "bios",
+    "label": "Your own PlayStation BIOS (SCPH-5501)",
+    "note": "Put it in BizHawk's Firmware folder. With another BIOS the client may never recognise the game."
+  },
+  {
+    "id": "patch",
+    "label": "Patch file for your slot",
+    "check": {
+      "setting": "patch"
+    },
+    "note": "Archway downloads it from the room page."
+  },
+  {
+    "id": "poptracker",
+    "label": "PopTracker",
+    "check": {
+      "tool": "poptracker"
+    },
+    "optional": true,
+    "note": "Unzip it, then choose poptracker.exe.",
+    "link": "https://github.com/black-sliver/PopTracker/releases/latest"
+  },
+  {
+    "id": "pack",
+    "label": "Tracker pack",
+    "check": {
+      "pack": "sotn_ap_maptracker"
+    },
+    "optional": true,
+    "link": "https://github.com/Michpem/SOTN-AP-MapTracker/releases/latest",
+    "note": "Put the .zip in the packs folder next to poptracker.exe, without unzipping it."
+  }
+]
