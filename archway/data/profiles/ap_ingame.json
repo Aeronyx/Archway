@@ -30,5 +30,6 @@
     "pad": {
       "label": "Keyboard / controller"
     }
-  }
+  },
+  "after": "Enter the address and slot name in the game"
 }

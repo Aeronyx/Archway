@@ -19,6 +19,7 @@ support for a game should mean writing a profile, not code.
                                                               offers the address and slot name to copy
     steps                what to start, in order: {"start": exe, "args": [...], "cwd": ...}
                          or {"open": "steam://..."}
+    after                what is left for the player to do once it has started, in a few words
     watch                how to tell the game has ended: {"step": 0} or {"image": "EmuHawk.exe"}
     tracker              {"kind": "poptracker", "pack": uid, "variant": name, "window_title": prefix}
                          or {"kind": "builtin", "label": "..."}
@@ -55,6 +56,7 @@ def _check(profile: dict, origin: str) -> dict:
     if profile.get("schema", SCHEMA) > SCHEMA:
         raise ProfileError(f"{origin}: written for a newer Archway (schema {profile['schema']})")
     profile.setdefault("about", "")
+    profile.setdefault("after", "")
     profile.setdefault("ap_games", [])
     profile.setdefault("settings", {})
     profile.setdefault("address", {"via": "prefill"})

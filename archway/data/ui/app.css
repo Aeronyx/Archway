@@ -179,3 +179,4 @@ a.button:hover { background: var(--raised); }
 .names { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 4px; padding: 2px 8px; }
 .saved { padding-top: 16px; }
+.game .next { color: var(--accent); font-size: 12px; }

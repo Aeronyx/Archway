@@ -35,5 +35,6 @@
     "pad": {
       "label": "Keyboard / Xbox pad"
     }
-  }
+  },
+  "after": "Start a run, then press Connect in the Isaac Client. First time: choose Isaac's folder when asked"
 }

@@ -56,5 +56,9 @@
       "label": "GameCube adapter",
       "bridge": "delfinovin"
     }
+  },
+  "after": "First time: choose your disc image, then press Connect in the client",
+  "watch": {
+    "step": 0
   }
 }

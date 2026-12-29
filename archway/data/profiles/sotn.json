@@ -53,5 +53,6 @@
       "label": "GameCube adapter",
       "bridge": "delfinovin"
     }
-  }
+  },
+  "after": "First time: choose your disc files when asked, Track 1 then Track 2"
 }

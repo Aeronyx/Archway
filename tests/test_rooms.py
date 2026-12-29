@@ -1,6 +1,7 @@
 """Several rooms, changing address between multiworlds, and files from the room page."""
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import os
@@ -16,7 +17,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 import mock_site                                                          # noqa: E402
-from archway import patches, room as roomlib, system                      # noqa: E402
+from archway import launch, patches, room as roomlib, system                      # noqa: E402
 from archway.config import Config                                         # noqa: E402
 from archway.httpd import HttpError, HttpServer                           # noqa: E402
 from archway.hub import Hub                                               # noqa: E402
@@ -210,6 +211,26 @@ class RoomHub(Sandbox, unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(system, "window_open", lambda _t: False):
             plan = hub.launcher.plan(hub.config.games[0], "archipelago.gg:5", "pw")
         self.assertEqual(plan.actions[-1].args, [patch, "--", "--connect", "archipelago.gg:5", "--password", "pw"])
+
+    async def test_two_clients_never_share_one_filled_in_address(self) -> None:
+        hub = self.hub(room={"address": "h:1"}, games=[
+            {"profile": "ap_component", "slot": slot, "settings": {"component": "Text Client"}} for slot in ("One", "Two")])
+        bar: list = []
+        read: list = []
+
+        def start(*_args: object, **_kwargs: object) -> mock.Mock:
+            loop = asyncio.get_running_loop()
+            loop.call_later(0.2, lambda: read.append(bar[-1]))              # a client reads the bar a while after it starts
+            return mock.Mock()
+        told: list = []
+        with mock.patch.object(launch, "PREFILL_SETTLE_SECONDS", 0.4), \
+                mock.patch.object(launch, "prefill_address", lambda _dir, value, _inside: bar.append(value)), \
+                mock.patch.object(system, "start", start):
+            plans = [hub.launcher.plan(game, "h:1") for game in hub.config.games]
+            await asyncio.gather(*(hub.launcher.execute(plan, told.append) for plan in plans))
+            await asyncio.sleep(0.3)
+        self.assertEqual(read, ["One:None@h:1", "Two:None@h:1"])
+        self.assertIn("waiting for the other client", told)
 
     async def test_a_room_with_a_running_game_is_not_removed(self) -> None:
         hub = self.hub(room={"address": "h:1"}, games=[{"profile": "sotn", "slot": "Me"}])

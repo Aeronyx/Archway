@@ -44,5 +44,6 @@
       "label": "GameCube adapter",
       "bridge": "delfinovin"
     }
-  }
+  },
+  "after": "Press Connect in the client"
 }

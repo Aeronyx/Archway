@@ -154,6 +154,7 @@ class Hub:
             "running": self.launcher.running(game["id"]),
             "starting": self._launching.get(game["id"], ""),
             "fetching": game["id"] in self._fetching,
+            "after": profile["after"] if profile else "",
             "takes_file": bool(profile and "patch" in profile.get("settings", {})),
             "connects_in_game": bool(profile and profile["address"].get("via") == "ingame"),
             "setup": self._setup.get(game["id"]),

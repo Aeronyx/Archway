@@ -404,7 +404,8 @@ function gameRow(game) {
     : h('button', { class: 'primary', type: 'button', disabled: !!starting || game.running, onclick: () => play(game, {}) },
       starting ? 'Starting\u2026' : game.running ? 'Running' : 'Play');
   return h('div', { class: 'game' },
-    h('div', { class: 'who' }, h('div', { class: 'name' }, game.name), h('div', { class: 'slot' }, game.slot)),
+    h('div', { class: 'who' }, h('div', { class: 'name' }, game.name), h('div', { class: 'slot' }, game.slot),
+      game.running && game.after ? h('div', { class: 'next' }, game.after) : null),
     controls,
     h('button', { class: 'more', type: 'button', 'aria-label': 'More', onclick: (event) => openMenu(event.currentTarget, [
       game.tracker.kind === 'poptracker' ? ['Tracker only', () => play(game, { tracker_only: true })] : null,
@@ -432,7 +433,7 @@ async function play(game, options) {
   if (!options.tracker_only) { S.busy[game.id] = true; renderPlay(); }
   try {
     await api('POST', `/api/games/${game.id}/play`, options);
-    say(options.tracker_only ? 'Tracker opened' : `${game.name} started`);
+    say(options.tracker_only ? 'Tracker opened' : `${game.name} started${game.after ? `. ${game.after}` : ''}`);
   } catch (error) {
     if (error.code === 'room') roomDialog(error.message); else say(error.message, true);
   } finally {
@@ -673,6 +674,7 @@ function scrollFeed(force) {
 
 function addEntry(entry) {
   if (S.page !== 'feed') { S.unread += 1; renderCounts(); }
+  if (S.page === 'hints' && entry.type === 'CommandResult') say(entry.parts.map((part) => part.text).join(''), true);   // why a hint was refused
   const list = $('feed-log');
   if (!list || S.feedFilter === 'received' || !passes(entry)) return;
   const near = list.scrollHeight - list.scrollTop - list.clientHeight < 120;

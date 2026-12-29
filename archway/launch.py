@@ -25,6 +25,7 @@ from .room import split_address
 
 _VAR = re.compile(r"\{([a-z_][a-z0-9_]*)(?::(dir|fs|stem))?\}")
 BRIDGE_SETTLE_SECONDS = 5.0       # a virtual pad needs a moment before a game looks for controllers
+PREFILL_SETTLE_SECONDS = 15.0     # a client reads its address bar this soon after it starts; the next must not change it before
 APPEAR_POLL_SECONDS = 3.0         # how often to look for a game that is still starting
 GONE_POLL_SECONDS = 5.0           # how often to check that a running game is still there
 PROGRESS_TEXT = {                 # what the status line says while each kind of action runs
@@ -184,6 +185,8 @@ class Launcher:
         self.sessions: dict[str, Session] = {}
         self._bridge: Optional[object] = None          # the bridge process, if Archway started it
         self._tasks: set = set()
+        self._prefill_lock = asyncio.Lock()
+        self._prefilled = float("-inf")                # when a client was last started on a filled-in address
 
     # ------------------------------------------------------------------ what a game needs
     @property
@@ -346,6 +349,20 @@ class Launcher:
         """Carry a plan out. progress, if given, is told what is happening, one short line at a time."""
         if plan.problems:
             raise LaunchError("; ".join(plan.problems))
+        if not any(a.kind == "prefill" for a in plan.actions):
+            return await self._carry_out(plan, progress)
+        async with self._prefill_lock:                  # all clients share one saved address: one at a time
+            wait = self._prefilled + PREFILL_SETTLE_SECONDS - time.monotonic()
+            if wait > 0:
+                if progress:
+                    progress("waiting for the other client")
+                await asyncio.sleep(wait)
+            try:
+                return await self._carry_out(plan, progress)
+            finally:
+                self._prefilled = time.monotonic()
+
+    async def _carry_out(self, plan: Plan, progress: Optional[Callable[[str], None]]) -> Session:
         session = Session(game_id=plan.game_id)
         step_processes: list = []
         for action in plan.actions:

@@ -55,5 +55,6 @@
     "kind": "poptracker",
     "pack": "kingdom hearts 2_ap",
     "variant": "map_vertical"
-  }
+  },
+  "after": "Build and run in Mod Manager, load into the Garden of Assemblage, then press Connect in the KH2 Client"
 }

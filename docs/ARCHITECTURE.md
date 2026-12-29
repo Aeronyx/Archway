@@ -248,3 +248,12 @@ Not yet tested:
 - `yamltext.py` reads and writes the YAML 1.1 that Archipelago reads, without PyYAML. It refuses what it does not support rather than guess.
 - `yamls.py` checks values against the options. What the form cannot show in an opened yaml (weights, triggers, item links) is written back as it was; comments are lost.
 - Yamls are saved in `archway-yamls/` next to the settings file. A yaml opened from elsewhere is never changed.
+
+## Launch test, 2026-12-29
+
+Against a local `ArchipelagoServer` (`--host 127.0.0.1`), from a copy of Archipelago, with `LOCALAPPDATA` redirected: the KH2 Client keeps its progress in `%LOCALAPPDATA%\KH2AP`, shared by every copy on the PC.
+
+- KH2 Client and Metroid Prime Client joined the room. SOTN and Isaac opened the right client with the right address, and stop there without the disc or the game.
+- The file picker of a first start blocks the client long enough for its own connection attempt to time out. Pressing Connect afterwards works.
+- Clients share one saved address, so prefilled ones are started at least 15 seconds apart.
+- Not tested: the real games, and trackers.
