@@ -84,7 +84,7 @@ Archipelago patches the disc image next to the patch file, starts EmuHawk with t
 
 - Rewind off; PSX window zoom 4x
 - Accept background input, controller only
-- Autosave SaveRAM on, flushed every 3600 frames, so the memory card reaches the disk without savestates
+- Autosave SaveRAM on, flushed every 3600 frames, so the memory card reaches the disk without savestates. BizHawk names the card after the game, not after the patched file: `PSX\SaveRAM\Castlevania - Symphony of the Night (USA).SaveRAM`. Every SOTN seed on the PC therefore shares one memory card, and a second room's game shows the first room's saves. Use a separate save slot per room and copy that file before starting another seed. Not tried: what the client sends when a save from another seed is loaded
 - Fast forward on `Tab`, right-stick click and right-stick right
 - All savestate hotkeys cleared. Loading a savestate in a multiworld desynchronises the game from the server
 - Extra pad binds so a GameCube pad is enough: left stick as D-pad, `LT` also L1, right stick up/down as Select
