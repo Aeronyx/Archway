@@ -19,6 +19,9 @@ support for a game should mean writing a profile, not code.
                                                               offers the address and slot name to copy
     steps                what to start, in order: {"start": exe, "args": [...], "cwd": ...}
                          or {"open": "steam://..."}
+                         or {"modded": true}, the game with the mods described by "mods"
+    mods                 for a game whose mods are in a mod manager, see mods.py:
+                         {"folder": ..., "needs": ..., "exe": ..., "steam": ...}
     after                what is left for the player to do once it has started, in a few words
     watch                how to tell the game has ended: {"step": 0} or {"image": "EmuHawk.exe"}
     tracker              {"kind": "poptracker", "pack": uid, "variant": name, "window_title": prefix}
@@ -63,6 +66,10 @@ def _check(profile: dict, origin: str) -> dict:
     profile.setdefault("controllers", {"pad": {"label": "Keyboard or controller"}})
     if profile["address"].get("via") not in ("args", "patch", "prefill", "ingame"):
         raise ProfileError(f'{origin}: unknown address method "{profile["address"].get("via")}"')
+    if "mods" in profile and not (isinstance(profile["mods"], dict) and all(profile["mods"].get(k) for k in ("folder", "needs", "exe"))):
+        raise ProfileError(f'{origin}: "mods" needs "folder", "needs" and "exe"')
+    if "mods" not in profile and any(step.get("modded") for step in profile["steps"]):
+        raise ProfileError(f'{origin}: a "modded" step needs "mods"')
     for item in profile.setdefault("setup", []):
         if not isinstance(item, dict) or not item.get("id") or not item.get("label"):
             raise ProfileError(f'{origin}: every setup item needs an "id" and a "label"')

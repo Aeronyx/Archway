@@ -8,25 +8,35 @@
   ],
   "settings": {
     "game_exe": {
-      "label": "Game to start",
-      "hint": "Skul.exe, with the mods in its folder",
+      "label": "Skul.exe",
+      "hint": "only if the game is not from Steam",
       "kind": "file",
-      "pattern": "*.exe",
-      "required": true
+      "pattern": "*.exe"
+    },
+    "mod_profile": {
+      "label": "Mod profile folder",
+      "hint": "only if your mod manager keeps it somewhere unusual",
+      "kind": "folder"
     }
   },
   "address": {
     "via": "ingame"
   },
+  "mods": {
+    "folder": "SkulTheHeroSlayer",
+    "needs": "SkulAPMod.dll",
+    "exe": "Skul.exe",
+    "steam": 1147560
+  },
   "steps": [
     {
-      "start": "{game_exe}",
-      "cwd": "{game_exe:dir}",
+      "modded": true,
       "role": "game"
     }
   ],
   "watch": {
-    "step": 0
+    "image": "Skul.exe",
+    "appear_seconds": 300
   },
   "controllers": {
     "pad": {

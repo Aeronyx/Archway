@@ -12,7 +12,7 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from archway import art, setup                                            # noqa: E402
+from archway import art, steam as steamlib                                         # noqa: E402
 from archway.httpd import HttpServer                                      # noqa: E402
 from archway.hub import Hub                                               # noqa: E402
 from tests.test_local import Sandbox, post                                # noqa: E402
@@ -60,7 +60,7 @@ class Pictures(Sandbox):
 class ArtHub(Sandbox, unittest.IsolatedAsyncioTestCase):
     async def test_page_flow(self) -> None:
         self.file("steam", "appcache", "librarycache", "814370", "library_hero.jpg", content=JPG)
-        patcher = mock.patch.object(setup, "steam_libraries", lambda: [os.path.join(self.dir, "steam", "steamapps")])
+        patcher = mock.patch.object(steamlib, "steam_libraries", lambda: [os.path.join(self.dir, "steam", "steamapps")])
         patcher.start()
         self.addCleanup(patcher.stop)
         hub = Hub(self.config(games=[{"profile": "monster_sanctuary", "slot": "Me"}, {"profile": "sm64ex", "slot": "Two"}]), self.profiles,
@@ -88,7 +88,7 @@ class ArtHub(Sandbox, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["art"], {"own": False, "at": 25, "cover": "", "hero": ""})
 
     async def test_missing_pictures_are_fetched_once(self) -> None:
-        patcher = mock.patch.object(setup, "steam_libraries", lambda: [])
+        patcher = mock.patch.object(steamlib, "steam_libraries", lambda: [])
         patcher.start()
         self.addCleanup(patcher.stop)
         games = [{"profile": "monster_sanctuary", "slot": "Me"}, {"profile": "sm64ex", "slot": "Two"}, {"profile": "ap_component", "slot": "Three"}]

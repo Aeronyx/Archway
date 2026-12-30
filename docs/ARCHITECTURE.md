@@ -70,6 +70,8 @@ Starting inside Archipelago takes about three seconds before Archway's own code 
 | `apclient.py` | A text-only Archipelago session: login, data package cache, messages with ids turned into names, received items, hint lists |
 | `feed.py` | The sessions behind the Feed and Hints pages; short-lived sessions for commands of other slots |
 | `profiles.py`, `data/profiles/*.json` | Game profiles |
+| `mods.py` | Games whose mods are in Thunderstore Mod Manager or r2modman: finding the mods, and the command that starts the game with them |
+| `steam.py` | Where Steam and its games are |
 | `config.py` | The settings file |
 | `launch.py` | Profile + choices → launch plan → execution; patch-file and address-bar writing; watching for the game to end |
 | `system.py` | Everything asked of the operating system: processes, windows, the controller adapter, the app window, file dialogs, shortcuts |
@@ -167,7 +169,8 @@ A profile describes one game. `data/profiles/sm64ex.json`, shortened:
 | `ap_games` | Archipelago game names this profile fits. Empty for the generic profiles |
 | `settings` | What the player must supply, shown in the game's set-up dialog. Each has a `label` and a `kind` (`file`, `folder`, `text`), and may have `required`, `hint` (the empty box's placeholder), `pattern` (file names the Browse dialog offers) and `suggest` (`"clients"`: offer the installed Archipelago clients) |
 | `address.via` | `args`: the address is in a step's arguments. `patch`: written into the `server` field of the patch file named by `file`. `prefill`: written to the address bar of Archipelago's clients |
-| `steps` | `{"start": exe, "args", "cwd", "path_prepend"}` or `{"open": link}`. `"optional": true` skips a step whose program is not set |
+| `steps` | `{"start": exe, "args", "cwd", "path_prepend"}` or `{"open": link}` or `{"modded": true}`. `"optional": true` skips a step whose program is not set |
+| `mods` | For a game with a mod manager: `folder`, `needs`, `exe`, `steam`. See "Mod managers" |
 | `watch` | How to tell the game ended: `{"step": n}` waits for that step's process; `{"image": "EmuHawk.exe"}` waits for a program of that name to appear and go |
 | `tracker` | `poptracker` with pack id and variant, or `builtin` |
 | `controllers` | Named ways to play. One may ask for the controller bridge and add arguments to the game step. With more than one, the row offers "Auto", which picks the bridged one when the adapter is plugged in |
@@ -183,6 +186,18 @@ Built in: `sm64ex`, `sotn`, `tboir`, and two generic ones, `ap_patch` (any game 
 Problems stop a launch (a required path missing). Warnings do not (tracker switched on but not found).
 
 A session lasts until the profile's `watch` says the game is gone. While it lasts the row says "Running" and Play is off; "Start again" in the menu overrides that. The controller bridge is closed when the session ends, but only if Archway started it and no other running game still uses it.
+
+## Mod managers
+
+A player should not have to open a mod manager to play. For a game whose mods are kept in Thunderstore Mod Manager or r2modman, the profile has `"mods"` and a `{"modded": true}` step, as in `data/profiles/skul.json`, and `mods.py` does what the managers do on "Modded":
+
+1. Find the set of mods: the one played last that has the mod loader and the Archipelago mod, switched on. Mods in the game's own folder go first. `mod_profile` in the game's settings names a folder kept elsewhere.
+2. Put the loader's few files next to the game, if they are missing or another version. The mods themselves are never touched.
+3. Start the game through Steam with `-applaunch` and the switches that point the loader at that folder. A copy that is not Steam's is started directly.
+
+For a new game, copy that profile. `folder` is the game's `internalFolderName` in the managers' `latest-ecosystem-schema.json`, which also has the Steam number and the exe. In the setup list, `{mods}` in a file pattern stands for every place the mods may be. Only the BepInEx loader is supported so far, which about 300 of the managers' games use; the others need a few lines in `mods.py`.
+
+The command for Skul is the same as the one in Thunderstore Mod Manager's log.
 
 ## Updates
 

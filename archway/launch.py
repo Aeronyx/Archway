@@ -18,7 +18,7 @@ import zipfile
 from dataclasses import asdict, dataclass, field
 from typing import Callable, Optional
 
-from . import system
+from . import mods, system
 from .config import Config
 from .profiles import Profiles
 from .room import split_address
@@ -32,6 +32,7 @@ PROGRESS_TEXT = {                 # what the status line says while each kind of
     "tracker": "opening the tracker",
     "bridge": "starting the controller bridge",
     "patch": "updating the patch file",
+    "loader": "getting the mods ready",
     "prefill": "filling in the client's address",
     "open": "starting the game",
     "start": "starting the game",
@@ -137,13 +138,13 @@ def prefill_address(ap_dir: str, value: str, inside_archipelago: bool) -> None:
 # --------------------------------------------------------------------------- plans
 @dataclass
 class Action:
-    kind: str                 # tracker | bridge | patch | prefill | start | open
+    kind: str                 # tracker | bridge | patch | prefill | loader | start | open
     title: str
     exe: str = ""
     args: list = field(default_factory=list)
     cwd: str = ""
     path_prepend: list = field(default_factory=list)
-    target: str = ""          # a link for "open", a file for "patch", the value for "prefill"
+    target: str = ""          # a link for "open", a file for "patch", the value for "prefill", the game's folder for "loader"
     role: str = ""
     skip: str = ""            # why this action will not run, if it will not
 
@@ -245,6 +246,11 @@ class Launcher:
         uses_launcher = any("{ap_launcher}" in str(step.get("start", "")) for step in profile.get("steps", []))
         if uses_launcher and not os.path.isfile(self.ap_launcher):
             found.append(f"Archipelago's launcher was not found in {self.ap_dir or '(folder not set)'}")
+        if profile.get("mods") and not found:
+            try:
+                mods.find(profile["mods"], settings)
+            except mods.ModsError as exc:
+                found.append(str(exc))
         return found
 
     # ------------------------------------------------------------------ planning
@@ -326,6 +332,13 @@ class Launcher:
                     plan.actions.append(Action("open", "Start the game", target=expand(str(step["open"]), values),
                                                role=step.get("role", "")))
                     continue
+                if step.get("modded"):
+                    begin = mods.find(profile["mods"], game.get("settings", {}))
+                    if mods.loader_missing(begin):
+                        plan.actions.append(Action("loader", "Put the mod loader next to the game", cwd=begin.profile, target=begin.game))
+                    plan.actions.append(Action("start", "Start the game with its mods", exe=begin.exe, args=begin.args,
+                                               cwd=begin.cwd, role="game"))
+                    continue
                 exe = expand(str(step.get("start", "")), values)
                 if not exe or not os.path.isfile(exe):
                     if step.get("optional"):
@@ -347,8 +360,9 @@ class Launcher:
                     path_prepend=[p for p in (expand(str(x), values) for x in step.get("path_prepend", [])) if p],
                     role=step.get("role", "")))
             plan.watch = dict(profile.get("watch") or {})
-        except LaunchError as exc:
-            plan.problems.append(str(exc))
+        except (LaunchError, mods.ModsError) as exc:
+            if str(exc) not in plan.problems:
+                plan.problems.append(str(exc))
         return plan
 
     def _profile_of(self, game_id: str) -> str:
@@ -393,6 +407,8 @@ class Launcher:
                     await asyncio.to_thread(set_patch_server, action.target, plan.address)
                 elif action.kind == "prefill":
                     await asyncio.to_thread(prefill_address, self.ap_dir, action.target, self.inside_archipelago)
+                elif action.kind == "loader":
+                    await asyncio.to_thread(mods.place_loader, action.cwd, action.target)
                 elif action.kind == "start":
                     process = system.start(action.exe, action.args, action.cwd, action.path_prepend)
                     step_processes.append(process)

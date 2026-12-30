@@ -17,7 +17,7 @@ import uuid
 import zlib
 from typing import Any, Optional
 
-from . import __version__, art, patches, room as roomlib, setup, system, update, yamls
+from . import __version__, art, patches, room as roomlib, setup, steam, system, update, yamls
 from .apclient import DataPackage
 from .config import Config, ConfigError
 from .feed import FeedError, FeedService
@@ -364,7 +364,7 @@ class Hub:
             return found
 
         before = dict(self._art)
-        libraries = await asyncio.to_thread(setup.steam_libraries)
+        libraries = await asyncio.to_thread(steam.steam_libraries)
         for game in list(self.config.games):
             if only in ("", game["id"]):
                 profile = self.profiles.get(game.get("profile", ""))

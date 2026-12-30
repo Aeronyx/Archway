@@ -18,7 +18,8 @@ The items are data, in data/setup/<profile id>.json (or under "setup" in a playe
                     {"files": [...], "version": "7."}  one of these files exists (its manifest's
                                                      version starting like this)
 
-File patterns may use {game} (the game's folder, from Steam or from game_exe), {setting:dir},
+File patterns may use {game} (the game's folder, from Steam or from game_exe), {mods} (every folder
+its mods may be in: the game's own and the mod managers', see mods.py), {setting:dir},
 {setting:stem}, * and %VARIABLES%. Only reading happens here: nothing is installed or changed.
 The player can tick an item Archway cannot find, for a game from another shop, say.
 """
@@ -31,50 +32,15 @@ import re
 import zipfile
 from typing import Any, Iterator, Optional
 
-from . import system
+from . import mods, steam
 from .launch import Launcher
+from .steam import read_text, steam_game
 
 SURE = ("archipelago", "world", "setting", "tool")        # no ticking these: Archway itself needs them
 _NAME = re.compile(r"\{([a-z_]+)(?::(dir|stem))?\}")
 
 
 # --------------------------------------------------------------------------- finding things
-def steam_libraries() -> list[str]:
-    """The steamapps folder of every Steam library."""
-    if not system.IS_WINDOWS:
-        return []
-    try:
-        import winreg
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as key:
-            root = str(winreg.QueryValueEx(key, "SteamPath")[0])
-    except OSError:
-        return []
-    folders = [root]
-    text = _read(os.path.join(root, "steamapps", "libraryfolders.vdf"))
-    folders += [path.replace("\\\\", "\\") for path in re.findall(r'"path"\s+"([^"]+)"', text)]
-    unique = {os.path.normcase(os.path.normpath(folder)): os.path.normpath(folder) for folder in folders}
-    return [os.path.join(folder, "steamapps") for folder in unique.values()]
-
-
-def steam_game(app_id: int, libraries: list[str]) -> str:
-    """The folder Steam installed a game in, or ""."""
-    for library in libraries:
-        found = re.search(r'"installdir"\s+"([^"]+)"', _read(os.path.join(library, f"appmanifest_{app_id}.acf")))
-        if found:
-            folder = os.path.join(library, "common", found.group(1))
-            if os.path.isdir(folder):
-                return folder
-    return ""
-
-
-def _read(path: str, limit: int = 2 * 1024 * 1024) -> str:
-    try:
-        with open(path, "r", encoding="utf-8-sig", errors="replace") as handle:
-            return handle.read(limit)
-    except OSError:
-        return ""
-
-
 def host_value(text: str, name: str) -> str:
     """One value of Archipelago's host.yaml, by its dotted name. Enough YAML for "key: value" lines."""
     wanted, path = name.split("."), []                     # path: (indentation, key) of the lines we are inside
@@ -109,7 +75,7 @@ def _pack_uids(folder: str) -> Iterator[str]:
         text = ""
         try:
             if os.path.isdir(path):
-                text = _read(os.path.join(path, "manifest.json"))
+                text = read_text(os.path.join(path, "manifest.json"))
             elif path.lower().endswith(".zip"):
                 with zipfile.ZipFile(path) as archive:
                     name = next((n for n in archive.namelist() if n.count("/") <= 1 and n.split("/")[-1] == "manifest.json"), None)
@@ -129,7 +95,7 @@ class Checker:
         self.launcher, self.game, self.profile, self.ticked = launcher, game, profile, ticked
         self.items = profile.get("setup") or []
         self.settings = game.get("settings", {})
-        self.libraries = steam_libraries()
+        self.libraries = steam.steam_libraries()
 
     def _tool(self, name: str) -> str:
         own = self.settings.get("tracker_exe") if name == "poptracker" else ""
@@ -147,12 +113,17 @@ class Checker:
 
     def _patterns(self, pattern: str) -> Iterator[str]:
         """The pattern with its names filled in; none if a value it needs is not set yet."""
-        for folder in self._game_folders() if "{game}" in pattern else [""]:
+        folders = [""]
+        if "{game}" in pattern:
+            folders = self._game_folders()
+        elif "{mods}" in pattern:
+            folders = mods.places(self.profile["mods"], self.settings, self.libraries)
+        for folder in folders:
             missing = False
 
             def value(match: "re.Match[str]", folder: str = folder) -> str:
                 nonlocal missing
-                text = folder if match.group(1) == "game" else str(self.settings.get(match.group(1)) or "")
+                text = folder if match.group(1) in ("game", "mods") else str(self.settings.get(match.group(1)) or "")
                 if match.group(2) == "dir":
                     text = os.path.dirname(text)
                 elif match.group(2) == "stem":
@@ -166,7 +137,7 @@ class Checker:
 
     def _find(self, pattern: str) -> Iterator[str]:
         for filled in self._patterns(pattern):
-            yield from glob.iglob(filled)
+            yield from glob.iglob(filled, recursive=True)
 
     def _check(self, check: dict) -> tuple[bool, str]:
         """(is it there, what to say about it)"""
@@ -189,7 +160,7 @@ class Checker:
             return bool(path), path
         if "host" in check:
             for folder in self._archipelago_folders():
-                path = host_value(_read(os.path.join(folder, "host.yaml")), check["host"])
+                path = host_value(read_text(os.path.join(folder, "host.yaml")), check["host"])
                 if path and os.path.exists(os.path.join(folder, path)):
                     return True, path
             return False, ""
@@ -206,7 +177,7 @@ class Checker:
             for path in self._find(pattern):
                 if not check.get("version"):
                     return True, ""
-                found = re.search(r'"version"\s*:\s*"([^"]+)"', _read(path), re.I)
+                found = re.search(r'"version"\s*:\s*"([^"]+)"', read_text(path), re.I)
                 if found and found.group(1).startswith(check["version"]):
                     return True, f"Version {found.group(1)}"
                 wrong = f"Version {found.group(1)} is installed, which does not fit" if found else wrong
@@ -217,7 +188,7 @@ class Checker:
         for item in self.items:
             check = item.get("check") or {}
             found, detail = self._check(check) if check else (False, "")
-            can_tick = not any(kind in check for kind in SURE)
+            can_tick = not any(kind in check for kind in SURE) and not any("{mods}" in p for p in check.get("files", []))
             row: dict[str, Any] = {
                 "id": item["id"], "label": item["label"], "note": item.get("note", ""), "optional": bool(item.get("optional")),
                 "link": item.get("link", ""), "link_text": item.get("link_text", "Download"),

@@ -31,7 +31,7 @@ Archway works beside Archipelago's clients, PopTracker and the website; it does 
 | Monster Sanctuary | You type the address in the game | PopTracker |
 | CrossCode | You type the address in the game | PopTracker |
 | Stardew Valley | You type the address in the game | Web tracker |
-| Skul: The Hero Slayer | From your mod manager; you type the address in the game | Web tracker |
+| Skul: The Hero Slayer | With the mods from your mod manager, without opening it; you type the address in the game | Web tracker |
 
 The web tracker is there for every game in a room on archipelago.gg. Other games can be added too, without a setup list: those started from a patch file, those with a client in the Archipelago Launcher, and those that connect by themselves.
 

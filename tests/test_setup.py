@@ -12,7 +12,7 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from archway import setup                                                 # noqa: E402
+from archway import setup, steam                                          # noqa: E402
 from archway.httpd import HttpServer                                      # noqa: E402
 from archway.hub import Hub                                               # noqa: E402
 from archway.launch import Launcher                                       # noqa: E402
@@ -56,7 +56,7 @@ class Finding(Sandbox):
         super().setUp()
         self.steam = os.path.join(self.dir, "steam", "steamapps")
         self.home = os.path.join(self.dir, "home")
-        for patcher in (mock.patch.object(setup, "steam_libraries", lambda: [self.steam]),
+        for patcher in (mock.patch.object(steam, "steam_libraries", lambda: [self.steam]),
                         mock.patch.dict(os.environ, {"USERPROFILE": self.home, "HOME": self.home,
                                                      "APPDATA": os.path.join(self.home, "roaming")})):
             patcher.start()

@@ -341,16 +341,11 @@ async function choosePicture(game) {
 }
 
 // ---------------------------------------------------------------- side
-// Not an obstacle to playing: the game is simply started from somewhere else than here.
-function startsElsewhere(game) {
-  return game.problems.length > 0 && game.connects_in_game && !!game.setup && game.setup.done === game.setup.total;
-}
-
 function sideLine(game) {
   if (S.busy[game.id] || game.starting) return ['Starting\u2026', ''];
   if (game.running) return ['Running', 'good'];
   if (game.fetching) return ['Getting file\u2026', ''];
-  if (game.problems.length && !startsElsewhere(game)) return ['Needs setup', 'warn'];
+  if (game.problems.length) return ['Needs setup', 'warn'];
   return [game.slot, ''];
 }
 
@@ -410,7 +405,8 @@ function renderGame() {
   const unfinished = game.setup && game.setup.done < game.setup.total;
   refill(page, game.id, gameHead(game), h('div', { class: 'scroll body' },
     unfinished || S.setupOpen === game.id ? setupList(game, !unfinished) : null,
-    game.problems.length && !startsElsewhere(game) ? null : readyList(game)));
+    game.problems.length && !unfinished && game.setup ? game.problems.map((problem) => h('div', { class: 'note' }, problem)) : null,
+    game.problems.length ? null : readyList(game)));
 }
 
 function gameHead(game) {
@@ -458,7 +454,7 @@ function readyList(game) {
       h('button', { type: 'button', onclick: () => play(game, { tracker_only: true }) }, 'Open now'));
   }
   return [
-    startsElsewhere(game) ? h('div', { class: 'note' }, 'Start this one from your mod manager.') : game.running && game.after ? h('div', { class: 'note' }, game.after) : null,
+    game.running && game.after ? h('div', { class: 'note' }, game.after) : null,
     h('ul', { class: 'checklist' },
       game.connects_in_game && room.address ? [copied('Address', room.address), copied('Slot', game.slot)] : null,
       tracker,
