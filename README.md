@@ -42,13 +42,14 @@ Games are data: each one is a small JSON profile.
 In development, and made for a small group of friends. What has been tested and how is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#testing); the short version:
 
 - Played for real from Archway, in a real room: Monster Sanctuary and Kingdom Hearts 2.
-- Super Mario 64 starts with the same commands as the scripts in `hub/`, which have been played with for a whole multiworld.
+- Super Mario 64 starts with the same commands as the scripts Archway grew out of, which have been played with for a whole multiworld.
 - Tested up to the point where the game itself is needed: the clients of Metroid Prime, Symphony of the Night and Isaac, and all six PopTracker packs, against a local server.
 - Not tried yet: this version inside the Archipelago Launcher, Linux and macOS.
 
 ## Installing
 
-**The [latest release](https://github.com/Aeronyx/Archway/releases/latest) is still the first version, 0.2.0 of 25 December 2026, which looks different and knows three games.** What this page describes is newer. Until there is a release of it, build it from a checkout, as below.
+1. Download `Archway.exe` from the [latest release](https://github.com/Aeronyx/Archway/releases/latest) and open it. There is nothing to install.
+2. If Windows warns that it does not know the app, click "More info", then "Run anyway".
 
 You need Windows. Symphony of the Night, Metroid Prime, Kingdom Hearts 2 and Isaac also need [Archipelago](https://github.com/ArchipelagoMW/Archipelago/releases) itself.
 
@@ -94,10 +95,8 @@ python tools/build_apworld.py
 | `tools/make_icons.ps1` | Rebuilds the icon files from `icon.svg` |
 | `tools/try_session.py` | Follows a room from the command line |
 | `tools/mock_site.py` | Stand-in for the Archipelago site, for testing "port moved" and "room asleep" |
-| `examples/archway.example.json` | A filled-in settings file |
-| `hub/` | The batch and PowerShell scripts Archway grew out of. They still work, and are the reference for what each launch must do |
+| `hub/SM64/` | The script that builds the Super Mario 64 port; see `docs/GAMES.md` |
 | `docs/ARCHITECTURE.md` | How Archway is built, the profile format, what is tested |
-| `docs/DESIGN.md` | What the scripts taught: why ports change, how to find and wake a room, where each program takes its address from, pitfalls |
 | `docs/GAMES.md` | Details for Super Mario 64, Symphony of the Night and Isaac |
 | `docs/PLAN.md` | What is decided and what comes next |
 

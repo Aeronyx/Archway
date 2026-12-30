@@ -10,7 +10,7 @@
 # Usage: build-sm64.sh [path-to-rom]
 #   With no argument it uses the first .z64/.n64/.v64 found in the "rom" folder.
 #
-# Folder layout (HUB = the folder that holds connection.cmd):
+# Folder layout (HUB = the hub folder of this repository):
 #   HUB/SM64/scripts/build-sm64.sh   this file
 #   HUB/SM64/msys64                  MSYS2 with the build toolchain
 #   HUB/SM64/builds/sm64ap           git clone of the game source, patches applied
@@ -114,8 +114,9 @@ if [ $rc -ne 0 ] || [ ! -f "$exe" ]; then
 fi
 
 # --- 4. register the build with SM64AP-Launcher -------------------------------
-# slot name and room address come from connection.cmd (room-check keeps the address current later)
+# An older setup kept the slot name and room address in connection.cmd. Archway passes them itself.
 CONN="$HUB/connection.cmd"
+[ -f "$CONN" ] || CONN=/dev/null
 SLOT=$(tr -d '\r' < "$CONN" | sed -n 's/^set "SLOT_SM64=\(.*\)"$/\1/p' | head -n1)
 AP_HOST_NOW=$(tr -d '\r' < "$CONN" | sed -n 's/^set "AP_HOST=\(.*\)"$/\1/p' | head -n1)
 python3 - "$LAUNCHER_CFG" "$region" "$MAKE_FLAGS" "$ROOT_WIN" "$SLOT" "$AP_HOST_NOW" <<'PY'
@@ -148,5 +149,5 @@ PY
 
 say "BUILD OK"
 echo "Game: $(cygpath -w "$exe")"
-echo "Start it with launchers\\sm64-play.cmd."
+echo "In Archway, choose this file under Super Mario 64."
 exit 0

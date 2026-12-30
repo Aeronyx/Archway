@@ -1,6 +1,6 @@
 # Archway architecture
 
-How the launcher in `archway/` is put together, what each part relies on, and how far each part has been tested. The scripts it grew out of, and the lessons from running them, are in [DESIGN.md](DESIGN.md) and [GAMES.md](GAMES.md).
+How the launcher in `archway/` is put together, what each part relies on, and how far each part has been tested. Details of single games are in [GAMES.md](GAMES.md).
 
 ## What Archway is for
 
@@ -183,7 +183,7 @@ A session lasts until the profile's `watch` says the game is gone. While it last
 
 ## Settings file
 
-`archway.json`; see [examples/archway.example.json](../examples/archway.example.json). Inside Archipelago it defaults to Archipelago's folder, on its own to `~/.archway/`, and `--config` or `ARCHWAY_CONFIG` overrides both. It holds the room (page link, address, password, seed), the games (profile, slot, tracker on/off, controller, the profile's settings) and shared tools.
+`archway.json`. Inside Archipelago it defaults to Archipelago's folder, on its own to `~/.archway/`, and `--config` or `ARCHWAY_CONFIG` overrides both. It holds the room (page link, address, password, seed), the games (profile, slot, tracker on/off, controller, the profile's settings) and shared tools.
 
 The desktop shortcut made from Settings (or by `--make-shortcut`) starts Archway the way it is running, `--config` included, and writes its icon next to the settings file as `archway.ico`.
 

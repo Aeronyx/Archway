@@ -1,15 +1,15 @@
 """Stand-in for the Archipelago site's room page and room_status API.
 
-Lets you test room-check.ps1's "port moved" and "room asleep" paths without a
-room that is really asleep. It listens on this computer only.
+Lets the tests, and you, try "port moved" and "room asleep" without a room that is
+really asleep. It listens on this computer only.
 
     python mock_site.py LIVE_PORT [DEAD_PORT]
 
 LIVE_PORT  a port on which a real room is answering right now (for the address
-           room-check should end up with)
+           Archway should end up with)
 DEAD_PORT  a port on which nothing answers (default 38282)
 
-Then point AP_ROOM_URL in a TEST copy of connection.cmd at one of:
+Then give Archway, started with a --config of its own, one of these as the room link:
 
     http://127.0.0.1:8765/room/UPxxxxxxxx     site reports LIVE_PORT at once
     http://127.0.0.1:8765/room/SLEEPxxxxx     site reports DEAD_PORT until the room
@@ -17,8 +17,7 @@ Then point AP_ROOM_URL in a TEST copy of connection.cmd at one of:
                                               twice, then LIVE_PORT
     http://127.0.0.1:8765/room/NEVERxxxxx     site always reports DEAD_PORT
 
-and set AP_HOST in that copy to archipelago.gg:DEAD_PORT.
-room-check.ps1 accepts plain http only for localhost / 127.0.0.1.
+Archway accepts plain http only for localhost / 127.0.0.1.
 """
 import html
 import json

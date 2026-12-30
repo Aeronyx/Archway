@@ -1,6 +1,6 @@
 # Per-game notes
 
-What each game needed on the machine this was built on, the exact commands the launchers issue, and the quirks found. `HUB` is the folder that holds `connection.cmd`.
+What Super Mario 64, Symphony of the Night and Isaac needed on the machine Archway was first built on, the exact commands, and the quirks found. `HUB` is the `hub` folder of this repository. The launchers named here are the scripts Archway replaced; they are in the history up to version 0.2.0.
 
 Versions in use: Archipelago 0.6.8, PopTracker 0.36.0, BizHawk 2.9.1, Universal Tracker 0.3.9. The multiworld was generated for Archipelago 0.6.7; both custom worlds below loaded on 0.6.8 without changes.
 

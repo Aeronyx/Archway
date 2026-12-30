@@ -8,7 +8,7 @@ The package runs in two ways:
 
 It uses the Python standard library only.
 """
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 
 def run(*args: str) -> None:
