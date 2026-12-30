@@ -17,7 +17,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 import mock_site                                                          # noqa: E402
-from archway import launch, patches, room as roomlib, system                      # noqa: E402
+from archway import app as app_module, launch, patches, room as roomlib, system   # noqa: E402
 from archway.config import Config                                         # noqa: E402
 from archway.httpd import HttpError, HttpServer                           # noqa: E402
 from archway.hub import Hub                                               # noqa: E402
@@ -46,6 +46,26 @@ class SeveralRoomsInSettings(Sandbox):
         config.save()
         self.assertEqual(Config(path).load().data, config.data)
         with open(path + ".v1", encoding="utf-8") as handle:                 # kept for an older Archway
+            self.assertEqual(json.load(handle), old)
+
+    def test_settings_of_the_archway_inside_archipelago_are_brought_over_once(self) -> None:
+        home = os.path.join(self.dir, "home")
+        path = os.path.join(home, ".archway", "archway.json")
+        places = {"ProgramData": os.path.join(self.dir, "programdata"), "USERPROFILE": home, "HOME": home}
+        with mock.patch.dict(os.environ, places):
+            self.assertEqual(app_module.bring_settings(path), "")                # nothing to bring: nothing is made
+            self.assertFalse(os.path.exists(os.path.dirname(path)))
+            old = {"version": 1, "room": {"address": "archipelago.gg:5", "seed": "s"},
+                   "games": [{"id": "me", "profile": "sotn", "slot": "Me"}]}
+            earlier = self.file("programdata", "Archipelago", "archway.json", content=json.dumps(old).encode())[1]
+            self.assertEqual(app_module.bring_settings(path), earlier)
+            config = Config(path).load()
+            self.assertEqual((config.room["address"], config.games[0]["slot"], len(config.rooms)), ("archipelago.gg:5", "Me", 1))
+            config.room["address"] = "archipelago.gg:6"
+            config.save()
+            self.assertEqual(app_module.bring_settings(path), "")                # never over settings that are there
+            self.assertEqual(Config(path).load().room["address"], "archipelago.gg:6")
+        with open(earlier, encoding="utf-8") as handle:                      # the old Archway still has its own
             self.assertEqual(json.load(handle), old)
 
     def test_rooms_keep_their_own_games(self) -> None:
