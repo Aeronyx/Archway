@@ -323,7 +323,6 @@ class ApSession:
                 found = {int(i) for i in packet["checked_locations"] or []}
                 self.checked_ids |= found
                 self.missing_ids -= found
-                self._emit("checks")
             self._emit("info")
         elif cmd == "PrintJSON":
             self._emit("print", self.render(packet))

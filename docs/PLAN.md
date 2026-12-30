@@ -4,13 +4,14 @@ Draft, 2026-12-29. Nothing here is built yet. Items marked **test** come from re
 
 ## Goal
 
-Someone who does not generate can join a multiworld without learning Archipelago:
-make a yaml, get set up, press Play, watch checks, use hints and see their tracker, all from Archway.
+**Make first-time setup of a game easy, and make it really easy to start a game and just play** (restated by the user on 2026-12-29).
 
+- Work beside Archipelago's client, PopTracker and the website. Do not rebuild what they do well.
+- Log and hints are concise and look like the Archipelago client.
 - **For:** one friend group, on Windows.
 - **Rooms:** hosted on archipelago.gg. One person generates.
 - **Not a focus:** generating, hosting, Linux and Mac.
-- **Look:** a page per game with its cover, games down the side (built 2026-12-29).
+- **Look:** games with covers down the side; a game's page is its setup list, then Play.
 - **Code:** contributed to github.com/Aeronyx/Archway.
 
 ## How it works for a friend

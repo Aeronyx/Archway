@@ -43,7 +43,6 @@ class FeedService:
         self._recent: deque = deque(maxlen=64)       # (fingerprint, session, time) to drop cross-session duplicates
         self.hints: dict[str, list] = {}             # slot name -> hints
         self.items: dict[str, dict] = {}             # slot name -> {"count", "recent"}
-        self.progress: dict[str, dict] = {}          # slot name -> {"game", "found", "left", "time"}, by location name
         self.history: Optional[History] = None
         self._saving: Optional[asyncio.TimerHandle] = None
         self.wanted = False
@@ -80,7 +79,7 @@ class FeedService:
         await self.disconnect()
         self.entries.clear()
         self._recent.clear()
-        self.hints, self.items, self.progress = {}, {}, {}
+        self.hints, self.items = {}, {}
         self.history = None
 
     # ------------------------------------------------------------------ history
@@ -98,7 +97,6 @@ class FeedService:
         state = history.state()
         self.hints = {**state["hints"], **self.hints}
         self.items = {**state["items"], **self.items}
-        self.progress = {**state["progress"], **self.progress}
 
     def _changed(self) -> None:
         if self.history and not self._saving:
@@ -109,30 +107,7 @@ class FeedService:
             self._saving.cancel()
             self._saving = None
             if self.history:
-                self.history.save_state({"progress": self.progress, "hints": self.hints, "items": self.items})
-
-    # ------------------------------------------------------------------ what each slot has found
-    def _record(self, session: ApSession) -> None:
-        """Take over a slot's found and remaining locations; say what was found since the last time."""
-        name, number = session.slot_name, session.slot
-        before = self.progress.get(name)
-        found, left = ([session.location_name(i, number) for i in ids] for ids in (session.checked_ids, session.missing_ids))
-        self.progress[name] = {"game": session.game_of(number), "found": sorted(found, key=str.lower),
-                               "left": sorted(left, key=str.lower), "time": time.time()}
-        if before:
-            missed = sorted(set(found) - set(before["found"]), key=str.lower)
-            if missed:
-                shown = ", ".join(missed[:8]) + (f" and {len(missed) - 8} more" if len(missed) > 8 else "")
-                many = f"{len(missed)} checks" if len(missed) > 1 else "1 check"
-                self._append({"type": "Away", "text": "", "mine": True, "parts": [
-                    {"k": "player", "text": name, "me": True}, {"k": "text", "text": f" found {many} while Archway was not connected: "},
-                    {"k": "location", "text": shown}]})
-        self._progress_changed(name)
-
-    def set_progress(self, name: str, game: str, found: list[str], left: list[str]) -> None:
-        """The same, as read from the site."""
-        self.progress[name] = {"game": game, "found": sorted(found, key=str.lower), "left": sorted(left, key=str.lower), "time": time.time()}
-        self._progress_changed(name)
+                self.history.save_state({"hints": self.hints, "items": self.items})
 
     def set_hints(self, hints: dict[str, list]) -> None:
         """Hint lists as read from the site. A connected session knows them better."""
@@ -140,35 +115,6 @@ class FeedService:
             self.hints.update(hints)
             self._changed()
             self.publish("hints", {"hints": self.hints})
-
-    def found(self, name: str, locations: list[str]) -> None:
-        """Move locations of one slot from left to found, if its list is known."""
-        known = self.progress.get(name)
-        new = [location for location in locations if known and location in known["left"]]
-        if known and new:
-            known["left"] = [location for location in known["left"] if location not in new]
-            known["found"] = sorted([*known["found"], *new], key=str.lower)
-            known["time"] = time.time()
-            self._progress_changed(name)
-
-    def _progress_changed(self, name: str) -> None:
-        self._changed()
-        self.publish("progress", {"progress": self.progress_view(), "slot": name})
-
-    def progress_view(self) -> dict:
-        return {name: {"found": len(p["found"]), "total": len(p["found"]) + len(p["left"]), "time": p["time"], "game": p["game"]}
-                for name, p in self.progress.items() if name in self.my_slots()}
-
-    async def load_progress(self, slot_name: str, address: str, password: str) -> None:
-        """Fetch one slot's list: from its open session, or by logging it in for a moment."""
-        session = self.sessions.get(slot_name)
-        if session and session.state == "connected":
-            self._record(session)
-            return
-        side, task = await self._side_session(slot_name, address, password)
-        self._record(side)
-        await side.close()
-        await task
 
     async def set_address(self, address: str, password: str) -> None:
         """The room moved: follow it."""
@@ -202,10 +148,7 @@ class FeedService:
                 task = asyncio.create_task(session.watch_hints(sorted(self._my_numbers(session))))
                 self._lingering.add(task)
                 task.add_done_callback(self._lingering.discard)
-            self._record(session)
             self._publish_state()
-        elif kind == "checks":
-            self.found(session.slot_name, [session.location_name(i, session.slot) for i in session.checked_ids])
         elif kind == "print":
             self._add_entry(session, payload)
         elif kind == "hints":
@@ -245,8 +188,6 @@ class FeedService:
         if "sender" in entry:
             entry["sender_name"] = session.player_name(entry["sender"])
             entry["receiver_name"] = session.player_name(entry["receiver"])
-            if entry["type"] == "ItemSend" and entry["sender"] in mine:      # this is how slots without a session of their own keep up
-                self.found(session.slot_info[entry["sender"]]["name"], [entry["location"]])
         self._append(entry)
 
     def _append(self, entry: dict) -> None:

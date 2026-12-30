@@ -216,7 +216,6 @@ class Hub:
             "entries": list(self.feed.entries)[-250:],
             "hints": self.feed.hints,
             "items": self.feed.items,
-            "progress": self.feed.progress_view(),
             "site": self.site_view(),
             "settings": {"feed": self.config.data["feed"], "tools": self.config.tools},
         }
@@ -315,14 +314,12 @@ class Hub:
         if not urls or not sitelog:
             return False
         async with self._site_lock:
-            if sitelog.done and time.time() - sitelog.checked < SITE_FRESH_SECONDS:
+            if sitelog.answered and time.time() - sitelog.checked < SITE_FRESH_SECONDS:
                 return True
             answered = await sitelog.refresh(urls)
         if sitelog is not self.sitelog:                # another room is being shown by now
             return False
         if answered:
-            for name in self.config.slot_names():
-                self.feed.found(name, sitelog.found_names(name))
             try:
                 self.feed.set_hints({name: sitelog.hints(name) for name in self.config.slot_names() if sitelog.number(name)})
             except (ValueError, TypeError) as exc:
@@ -335,20 +332,6 @@ class Hub:
             if self.subscribers or not self.had_subscriber:
                 await self.refresh_site()
             await asyncio.sleep(SITE_SECONDS)
-
-    async def load_checks(self, slot: str) -> None:
-        """A slot's found and remaining locations: from the site, or by logging the slot in where there is no site."""
-        urls = roomlib.parse_room_url(self.config.room.get("url", ""))
-        if urls and await self.refresh_site() and self.sitelog:
-            sitelog = self.sitelog
-            lists = await sitelog.locations(urls, slot)
-            if lists and sitelog is self.sitelog:
-                self.feed.set_progress(slot, sitelog.players[sitelog.number(slot) - 1][1], *lists)
-                self.feed.found(slot, sitelog.found_names(slot))
-                return
-        await self.ensure_room()
-        self._open_history()
-        await self.feed.load_progress(slot, self.config.room["address"], self.config.room.get("password", ""))
 
     # ------------------------------------------------------------------ pictures
     def art_view(self, game_id: str) -> dict:
@@ -1071,22 +1054,6 @@ class Hub:
                 raise HttpError(400, "Name the item.", "input")
             return json_response(await self.feed_say(str(body.get("slot", "")), f"!hint {item}"))
 
-        async def checks(request: Request) -> Response:
-            """Found and remaining locations of one slot, as last known."""
-            slot = request.query.get("slot", "")
-            known = self.feed.progress.get(slot) if slot in self.config.slot_names() else None
-            return json_response(known or {"found": [], "left": [], "time": 0, "game": ""})
-
-        async def checks_load(request: Request) -> Response:
-            slot = str(request.json().get("slot", ""))
-            if slot not in self.config.slot_names():
-                raise HttpError(400, "That is not one of your slots.", "input")
-            try:
-                await self.load_checks(slot)
-            except FeedError as exc:
-                raise HttpError(409, str(exc), "feed") from exc
-            return json_response({"loaded": slot})
-
         async def site_log(_request: Request) -> Response:
             """What every player found so far, newest first."""
             rows = await asyncio.to_thread(self.sitelog.rows) if self.sitelog else []
@@ -1179,8 +1146,6 @@ class Hub:
         server.add("POST", "/api/feed/say", feed_say)
         server.add("POST", "/api/hints/request", hint_request)
         server.add("GET", "/api/items", item_names)
-        server.add("GET", "/api/checks", checks)
-        server.add("POST", "/api/checks/load", checks_load)
         server.add("GET", "/api/history", history_all)
         server.add("GET", "/api/log", site_log)
         server.add("POST", "/api/log/refresh", site_refresh)

@@ -3,8 +3,7 @@
 Up to three files per multiworld, in archway-history/ next to the settings file:
 
     <name>.jsonl   one feed entry per line: items, hints, chat, goals
-    <name>.json    the last known state of the player's slots: found and remaining
-                   locations by name, hints, received items
+    <name>.json    the last known state of the player's slots: hints and received items
     <name>.log.json   what every player found, from the site (see sitelog.py)
 
 The name is the multiworld's seed, so the history follows a room to another address.
@@ -80,7 +79,7 @@ class History:
 
     def state(self) -> dict[str, Any]:
         data = self._read(self.state_path)
-        return {key: data[key] if isinstance(data.get(key), dict) else {} for key in ("progress", "hints", "items")}
+        return {key: data[key] if isinstance(data.get(key), dict) else {} for key in ("hints", "items")}
 
     def save_state(self, state: dict) -> None:
         self._write(self.state_path, json.dumps(state, ensure_ascii=False))

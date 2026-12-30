@@ -4,12 +4,14 @@ How the launcher in `archway/` is put together, what each part relies on, and ho
 
 ## What Archway is for
 
-A player in a multiworld juggles a room that moves and falls asleep, a client and a tracker per game, and a text client for hints. Archway puts that behind one window:
+**Its job is to set a game up the first time and to make starting it easy.** It works beside Archipelago's clients, PopTracker and the website and does not replace what they already do well. A feature that serves neither setting up nor starting needs a good reason to be here.
 
-- **A page per game**: Play, what others want from this slot, what is hinted for it, what it received, its remaining checks by area, its hints and its log. Play checks the room, finds it again if it moved or fell asleep, opens the tracker if wanted, starts a controller bridge if chosen, and starts the game and its client with the address filled in.
-- **Everyone**: every find in the room, all of the player's hints, and the live chat.
+- **A page per game**: what the game still needs, with links and buttons; once that is there, Play. Play checks the room, finds it again if it moved or fell asleep, opens the tracker if wanted, starts a controller bridge if chosen, and starts the game and its client with the address filled in.
+- **Archipelago**: the text client. Log and Hints, in the words, order and colours of Archipelago's own client. The log also holds what was found while nobody was connected.
 - **Yamls**: the yaml maker.
 - **Settings**: the room link and shared tools.
+
+Remaining checks are left to PopTracker and the web tracker. A version with its own checks lists, overviews and per-game logs was built and dropped on 2026-12-29: it repeated what those already show.
 
 ## Principles
 
@@ -32,10 +34,8 @@ The first version of the page was a grid of bordered cards with descriptions, no
 - Everything used rarely sits behind the "more" menu.
 - One message at the bottom carries every result, progress and error alike.
 - The room is a dot and an address. Its states are single words: asleep, waking, no answer.
-- One accent colour. Player and item colours are Archipelago's, softened a little.
-- A list keeps its scroll position and its open areas when news arrives, and nothing is redrawn under someone who is typing.
-
-Checks are grouped by area from the names alone (`areaOf` in `app.js`), so it works for any game: "(TT) ...", "Blue Cave - ...", "Shrine 17". Names that fit nothing go under "Other".
+- One accent colour outside the Archipelago page. That page keeps the client's own colours, on black.
+- A list keeps its scroll position when news arrives, and nothing is redrawn under someone who is typing.
 
 ### Pictures
 
@@ -273,11 +273,12 @@ Against a local `ArchipelagoServer` (`--host 127.0.0.1`), from a copy of Archipe
 - "Tracker only" works before the game itself is set up.
 - One PopTracker can serve all games; several windows share its settings file, so they remember one window position between them.
 
-## History, log and checks
+## History and log
 
 - `history.py` keeps each multiworld's feed and the state of the player's slots in `archway-history/`, named by seed.
 - `sitelog.py` reads the web host's public tracker API: every item received, by whom it was found and where. That is every check done, so anyone with the room link gets the full log. It logs nobody in. (Checked on a real room: 1085 items, the same set as the 1085 checks done.)
 - The site gives no times. An item carries the time Archway first saw it, marked "by" after a gap of over 10 minutes.
 - "New" means first seen since the last time Archway looked before it was started.
-- The remaining locations of a slot come from its generic tracker page, which is HTML and may change. If it cannot be read, the slot is logged in for a moment instead, as it is for rooms without a page.
+- Of things first seen together the site only tells the order in which each slot received its own. The slots are laid side by side from first to last, which is near the real order but not exact.
+- A find heard while connected replaces the site's copy of it in the log, since its time is exact.
 - The site renews its tracker once a minute. Archway asks every two minutes while its window is open.
