@@ -1,56 +1,81 @@
 # Archway
 
-One window for an [Archipelago](https://archipelago.gg) multiworld: your room, your games, their trackers, and the items and hints passing between you and your friends.
+A Windows app that sets up your [Archipelago](https://archipelago.gg) games the first time, and makes them easy to start after that.
 
-![The Play page: one row per slot](docs/images/play.jpg)
+![A game's page the first time: what it still needs, with a button for each](docs/images/setup.jpg)
 
-Archway does not replace Archipelago's launcher or clients. It starts them for you, in the right order, with the right address, and keeps that address right when the room moves or falls asleep.
+Archway works beside Archipelago's clients, PopTracker and the website; it does not replace them. It starts them for you, in the right order, with the right address, and keeps that address right when the room moves or falls asleep.
 
 ## What it does
 
-- **Play.** One row per slot, with the two choices that change from day to day: open the tracker or not, and which controller. Play checks the room, finds it again if its port changed, wakes it if it is asleep, then starts the tracker, a controller bridge if one is needed, and the game and its client with the address and slot filled in.
-- **Feed.** Who sent what to whom, hints and chat, live, in the colours Archipelago's clients use.
-- **Hints.** The hints for all of your slots in one table, your hint points, and a box to ask for a hint with the item names of that slot's game.
-- **Games are data.** Each game is a small JSON profile. Three are built in (Super Mario 64 on sm64ex, Symphony of the Night on BizHawk, The Binding of Isaac: Repentance), plus two generic ones that cover any game started from a patch file or from a client in the Archipelago Launcher.
+- **Setup.** Paste the link to your room and tick your slots. Each game then lists what it needs on your computer, ticks off what it finds, and links to the rest. Your patch file is downloaded from the room.
+- **Play.** One button checks the room, finds it again if its port changed and wakes it if it is asleep. Then it starts your tracker, the game and its client. Where a game wants the address typed in, it is on the page, and Play has already copied it.
+- **Archipelago.** Log and Hints, as in the text client. The log also has what everyone found while you were away, without the host having to share it, and without logging you in.
+- **Yamls.** Fill in a form to make your player yaml, or open one you have. You need neither Archipelago nor the game's world for it.
 
-![The Feed page](docs/images/feed.jpg)
+![Once a game is set up: Play, and the few things to choose](docs/images/play.jpg)
 
-![The Hints page](docs/images/hints.jpg)
+![The log, with a line where the news begins](docs/images/log.jpg)
+
+![The hints](docs/images/hints.jpg)
+
+## Games
+
+| Game | How it starts | Tracker |
+|---|---|---|
+| Super Mario 64 (sm64ex) | Joins by itself | PopTracker |
+| Castlevania: Symphony of the Night | Patch file, BizHawk and its client | PopTracker |
+| Metroid Prime | Patch file, Dolphin and its client | PopTracker |
+| Kingdom Hearts 2 | Opens OpenKH Mod Manager, where you run the game, and its client | PopTracker |
+| The Binding of Isaac: Repentance | The game and its client | In the client |
+| Monster Sanctuary | You type the address in the game | PopTracker |
+| CrossCode | You type the address in the game | PopTracker |
+| Stardew Valley | You type the address in the game | Web tracker |
+| Skul: The Hero Slayer | From your mod manager; you type the address in the game | Web tracker |
+
+The web tracker is there for every game in a room on archipelago.gg. Other games can be added too, without a setup list: those started from a patch file, those with a client in the Archipelago Launcher, and those that connect by themselves.
+
+Games are data: each one is a small JSON profile.
 
 ## Status
 
-Version 0.2.0. Installed on the machine it was built for, inside Archipelago 0.6.8, in place of that machine's desktop shortcuts. What has been tested and how is listed in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#testing); the short version:
+In development, and made for a small group of friends. What has been tested and how is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#testing); the short version:
 
-- Tested for real: starting from a desktop shortcut and from the Archipelago Launcher, one copy at a time, the window and where it reopens, finding the room on the real Archipelago site, first-run setup, the file pickers, and the feed and hints against a real local server.
-- Checked but not run: the launch commands for the three built-in games are the same as those of the scripts in `hub/`, which that machine played with until now. Pressing Play on them inside Archway had not been done at the time of writing.
-- Not tried: Linux and macOS.
+- Played for real from Archway, in a real room: Monster Sanctuary and Kingdom Hearts 2.
+- Super Mario 64 starts with the same commands as the scripts in `hub/`, which have been played with for a whole multiworld.
+- Tested up to the point where the game itself is needed: the clients of Metroid Prime, Symphony of the Night and Isaac, and all six PopTracker packs, against a local server.
+- Not tried yet: this version inside the Archipelago Launcher, Linux and macOS.
 
 ## Installing
 
-1. Download `archway.apworld` from the [latest release](https://github.com/Aeronyx/Archway/releases/latest).
-2. Double-click it, or put it in the `custom_worlds` folder of your Archipelago install.
-3. Restart the Archipelago Launcher and open "Archway".
+**The [latest release](https://github.com/Aeronyx/Archway/releases/latest) is still the first version, 0.2.0 of 25 December 2026, which looks different and knows three games.** What this page describes is newer. Until there is a release of it, build it from a checkout, as below.
 
-Nothing else needs installing: Archway runs on the Python that Archipelago brings with it. Settings has a button that puts a shortcut on the desktop; `ArchipelagoLauncher.exe "Archway"` is what it runs.
+You need Windows. Symphony of the Night, Metroid Prime, Kingdom Hearts 2 and Isaac also need [Archipelago](https://github.com/ArchipelagoMW/Archipelago/releases) itself.
 
-First use: paste the link to your room's page, add the slots that are yours from the list that appears, and fill in what each game asks for.
+First use: paste the link to your room's page, tick the slots that are yours, and work down each game's list.
 
 Archway exits a few seconds after you close its window. Starting it again while it runs brings its window forward.
 
-A slot is only logged in when you connect the feed or send a command; the room sees that, exactly as when you open a text client. Checking the room reads the server's public greeting and logs nothing in.
+A slot is only logged in when you press Connect, send a message or a command, or ask for a hint; the room sees that, exactly as when you open a text client. A game, client or tracker that Play starts logs in as it always does. Checking the room and reading its log or hints logs nothing in.
 
 ### From a checkout
 
-To build the package yourself (the result is `build/archway.apworld`):
-
-```
-python tools/build_apworld.py
-```
-
-To run Archway without Archipelago's launcher, with Python 3.10 or newer:
+With Python 3.10 or newer, and nothing else to install:
 
 ```
 python -m archway
+```
+
+To build `dist/Archway.exe`, which runs without Python (`pip install pyinstaller` first):
+
+```
+python tools/build_exe.py
+```
+
+To build `build/archway.apworld`, which runs inside the Archipelago Launcher:
+
+```
+python tools/build_apworld.py
 ```
 
 ## What is in this repository
@@ -59,9 +84,13 @@ python -m archway
 |---|---|
 | `archway/` | The launcher. Also the folder that becomes `archway.apworld` |
 | `archway/data/profiles/` | The built-in game profiles |
+| `archway/data/setup/` | What each game needs: the setup lists |
+| `archway/data/options/` | Each game's options, for the yaml maker |
 | `archway/data/ui/` | The page: plain HTML, CSS and JavaScript |
-| `tests/` | 47 tests; `python -m unittest discover -s tests -t .` |
+| `tests/` | 128 tests; `python -m unittest discover -s tests -t .` |
+| `tools/build_exe.py` | Builds `Archway.exe` |
 | `tools/build_apworld.py` | Packages `archway/` for Archipelago |
+| `tools/build_options.py` | Exports the games' options from an Archipelago install |
 | `tools/make_icons.ps1` | Rebuilds the icon files from `icon.svg` |
 | `tools/try_session.py` | Follows a room from the command line |
 | `tools/mock_site.py` | Stand-in for the Archipelago site, for testing "port moved" and "room asleep" |
@@ -69,7 +98,8 @@ python -m archway
 | `hub/` | The batch and PowerShell scripts Archway grew out of. They still work, and are the reference for what each launch must do |
 | `docs/ARCHITECTURE.md` | How Archway is built, the profile format, what is tested |
 | `docs/DESIGN.md` | What the scripts taught: why ports change, how to find and wake a room, where each program takes its address from, pitfalls |
-| `docs/GAMES.md` | Per-game details for the three built-in games |
+| `docs/GAMES.md` | Details for Super Mario 64, Symphony of the Night and Isaac |
+| `docs/PLAN.md` | What is decided and what comes next |
 
 No ROMs, disc images, BIOS files, patch files, saves, game builds, emulators or trackers are included. You supply your own game files; everything else comes from its own project.
 

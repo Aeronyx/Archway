@@ -193,7 +193,7 @@ The desktop shortcut made from Settings (or by `--make-shortcut`) starts Archway
 python -m unittest discover -s tests -t .
 ```
 
-47 tests, no network and no real programs: a fake WebSocket and Archipelago server (`tests/fakes.py`), the stand-in web host (`tools/mock_site.py`), and stand-in processes.
+128 tests, no network and no real programs: a fake WebSocket and Archipelago server (`tests/fakes.py`), the stand-in web host (`tools/mock_site.py`), and stand-in processes.
 
 | What | Tested how |
 |---|---|
