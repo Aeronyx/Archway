@@ -1,23 +1,31 @@
 """Pictures of the games, for the page.
 
-Archway ships none. It shows what is already on the computer:
+Archway ships none, only where they are. A cover and a wide one for the top of the page ("hero")
+come from, in this order:
 
-    cover   the player's own picture if they chose one, else the cover Steam keeps for its library
-    hero    the wide picture Steam keeps for the top of its library page
+    the player's own picture (cover only), copied to archway-art/<game>.<type>
+    Steam's library cache, which has every game in the player's library, installed or not
+    Steam's public pictures, by the game's Steam number
+    IGDB's, by the numbers in data/art.json, for games Steam does not have
 
-Steam keeps these for every game in the player's library, installed or not. The player's
-own picture is copied to archway-art/<game>.<type>, so the original may move or go.
+The last two are downloaded once, to archway-art/fetched/. Neither needs a key or an account.
+IGDB prefers that its pictures are stored and served from there (api-docs.igdb.com, FAQ).
 """
 from __future__ import annotations
 
 import glob
+import json
 import os
+import pkgutil
 from typing import Optional
 
-from . import patches
+from . import patches, room as roomlib
 
 MAX_BYTES = 10 * 1024 * 1024
 TYPES = {"png": "image/png", "jpg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
+STEAM_SITE = "https://shared.steamstatic.com/store_item_assets/steam/apps/{}/{}"
+IGDB_SITE = "https://images.igdb.com/igdb/image/upload/t_{}/{}.jpg"
+IGDB_SIZES = {"cover": "cover_big_2x", "hero": "1080p"}
 STEAM_NAMES = {"cover": ("library_600x900.jpg", "library_capsule.jpg"), "hero": ("library_hero.jpg",)}
 
 
@@ -53,9 +61,41 @@ def steam_picture(kind: str, app_ids: list[int], libraries: list[str]) -> str:
     return ""
 
 
+def download(url: str) -> bytes:
+    return roomlib._http_fetch(url, 20.0, MAX_BYTES + 1)[0]
+
+
 class Art:
     def __init__(self, folder: str) -> None:
         self.folder = folder
+        self.numbers: dict = json.loads(pkgutil.get_data(__package__, "data/art.json") or b"{}")
+
+    def sources(self, kind: str, app_ids: list[int], profile: str) -> list[tuple[str, str]]:
+        """(name of our copy, address) of the public pictures there may be."""
+        found = [(f"steam-{app_id}-{kind}", STEAM_SITE.format(app_id, STEAM_NAMES[kind][0])) for app_id in app_ids]
+        number = self.numbers.get(profile, {}).get(kind)
+        return found + ([(f"igdb-{number}", IGDB_SITE.format(IGDB_SIZES[kind], number))] if number else [])
+
+    def fetched(self, kind: str, app_ids: list[int], profile: str) -> str:
+        for name, _url in self.sources(kind, app_ids, profile):
+            for ending in TYPES:
+                path = os.path.join(self.folder, "fetched", f"{name}.{ending}")
+                if os.path.isfile(path):
+                    return path
+        return ""
+
+    def fetch(self, kind: str, app_ids: list[int], profile: str) -> bool:
+        """Download the first public picture that is there. False if none was."""
+        for name, url in self.sources(kind, app_ids, profile):
+            try:
+                content = download(url)
+                ending = picture_type(content)
+                if ending and len(content) <= MAX_BYTES:
+                    patches.save(os.path.join(self.folder, "fetched"), f"{name}.{ending}", content)
+                    return True
+            except (OSError, ValueError):                  # URLError is an OSError
+                continue
+        return False
 
     def _base(self, game: str) -> str:
         return patches.safe_name(game, "game")
@@ -67,10 +107,10 @@ class Art:
                 return path
         return ""
 
-    def find(self, game: str, app_ids: list[int], libraries: list[str]) -> dict:
+    def find(self, game: str, app_ids: list[int], libraries: list[str], profile: str = "") -> dict:
         own = self.own(game)
-        return {"cover": own or steam_picture("cover", app_ids, libraries),
-                "hero": steam_picture("hero", app_ids, libraries), "own": bool(own)}
+        public = {kind: steam_picture(kind, app_ids, libraries) or self.fetched(kind, app_ids, profile) for kind in STEAM_NAMES}
+        return {"cover": own or public["cover"], "hero": public["hero"], "own": bool(own)}
 
     def choose(self, game: str, path: str) -> None:
         content, kind = self.read(path)

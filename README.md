@@ -35,7 +35,7 @@ Archway works beside Archipelago's clients, PopTracker and the website; it does 
 
 The web tracker is there for every game in a room on archipelago.gg. Other games can be added too, without a setup list: those started from a patch file, those with a client in the Archipelago Launcher, and those that connect by themselves.
 
-Games are data: each one is a small JSON profile.
+Games are data: each one is a small JSON profile. Their covers come from Steam and [IGDB](https://www.igdb.com), are downloaded once to your computer, and can be replaced by a picture of your own.
 
 ## Status
 
@@ -88,7 +88,7 @@ python tools/build_apworld.py
 | `archway/data/setup/` | What each game needs: the setup lists |
 | `archway/data/options/` | Each game's options, for the yaml maker |
 | `archway/data/ui/` | The page: plain HTML, CSS and JavaScript |
-| `tests/` | 128 tests; `python -m unittest discover -s tests -t .` |
+| `tests/` | 129 tests; `python -m unittest discover -s tests -t .` |
 | `tools/build_exe.py` | Builds `Archway.exe` |
 | `tools/build_apworld.py` | Packages `archway/` for Archipelago |
 | `tools/build_options.py` | Exports the games' options from an Archipelago install |

@@ -387,6 +387,7 @@ function renderGame() {
 function gameHead(game) {
   const starting = S.busy[game.id] || game.starting;
   const hero = picture(game, 'hero', 'head');
+  if (hero) hero.style.objectPosition = `center ${game.art.at}%`;
   let main = null;
   if (!game.problems.length) {
     main = h('button', { class: 'primary big', type: 'button', disabled: !!starting || game.running, onclick: () => play(game, {}) }, starting ? 'Starting\u2026' : game.running ? 'Running' : 'Play');
@@ -1236,7 +1237,8 @@ function renderSettings() {
         h('button', { type: 'button', onclick: () => { S.rawConfig = null; document.activeElement.blur(); renderSettings(); } }, 'Cancel'))),
 
     st.app.profile_problems.map((problem) => h('div', { class: 'bad' }, problem)),
-    h('div', { class: 'muted version' }, `Archway ${st.app.version}`)));
+    h('div', { class: 'muted version' }, `Archway ${st.app.version}`),
+    h('div', { class: 'muted small' }, 'Pictures from Steam and IGDB.com')));
   page.scrollTop = top;
 }
 

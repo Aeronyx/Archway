@@ -39,7 +39,9 @@ The first version of the page was a grid of bordered cards with descriptions, no
 
 ### Pictures
 
-`art.py` ships no artwork. It shows the covers and wide pictures Steam already keeps on the computer (`appcache/librarycache`), for games in the player's library, found through the Steam number in the setup checklist. A picture the player chooses is copied to `archway-art/` next to the settings file and goes first. Without either, a game gets a colour and its initials.
+`art.py` ships no artwork, only where it is. In this order: the player's own picture (copied to `archway-art/` next to the settings file); the pictures Steam already keeps on the computer (`appcache/librarycache`); Steam's public ones, by the Steam number in the setup checklist; and IGDB's, by the numbers in `data/art.json`. The last two are downloaded once to `archway-art/fetched/`. No key or account is involved, because one inside a public app would not stay secret. Without a picture, a game gets a colour and its initials.
+
+To add a game that Steam does not have, open its page on igdb.com and put the ids of its cover (`co...`) and of an artwork (`ar...`) in `data/art.json`; `at` is how far down the wide picture is cut, in percent.
 
 ## Two ways to run
 
@@ -193,7 +195,7 @@ The desktop shortcut made from Settings (or by `--make-shortcut`) starts Archway
 python -m unittest discover -s tests -t .
 ```
 
-128 tests, no network and no real programs: a fake WebSocket and Archipelago server (`tests/fakes.py`), the stand-in web host (`tools/mock_site.py`), and stand-in processes.
+129 tests, no network and no real programs: a fake WebSocket and Archipelago server (`tests/fakes.py`), the stand-in web host (`tools/mock_site.py`), and stand-in processes.
 
 | What | Tested how |
 |---|---|

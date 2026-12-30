@@ -85,7 +85,39 @@ class ArtHub(Sandbox, unittest.IsolatedAsyncioTestCase):
         status, body = await post(server.port, "/api/games/two/art", {"path": os.path.join(self.dir, "none.png")})
         self.assertEqual(status, 409)
         _status, body = await post(server.port, "/api/games/two/art", {"path": ""})
-        self.assertEqual(body["art"], {"own": False, "cover": "", "hero": ""})
+        self.assertEqual(body["art"], {"own": False, "at": 25, "cover": "", "hero": ""})
+
+    async def test_missing_pictures_are_fetched_once(self) -> None:
+        patcher = mock.patch.object(setup, "steam_libraries", lambda: [])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        games = [{"profile": "monster_sanctuary", "slot": "Me"}, {"profile": "sm64ex", "slot": "Two"}, {"profile": "ap_component", "slot": "Three"}]
+
+        def start() -> Hub:
+            hub = Hub(self.config(games=games), self.profiles, ap_dir=self.ap_dir, inside_archipelago=False, cache_dir=os.path.join(self.dir, "cache"))
+            self.addAsyncCleanup(hub.shutdown)
+            return hub
+
+        async def settle(hub: Hub) -> None:
+            await hub.refresh_art()
+            while hub._tasks:
+                await asyncio.gather(*hub._tasks)
+
+        steam, igdb = art.STEAM_SITE.format(814370, "library_600x900.jpg"), art.IGDB_SITE.format("1080p", "ar3na7")
+        self.web = {steam: JPG, igdb: b"<html>gone</html>"}
+        hub = start()
+        await settle(hub)
+        self.assertEqual([bool(hub.art_view(g["id"])["cover"]) for g in hub.config.games], [True, False, False])
+        self.assertEqual(hub.art_view("two")["hero"], "")                                    # not a picture: not kept
+        self.assertEqual((len(self.asked), all(url.startswith("https://") for url in self.asked)), (4, True))
+        await settle(hub)
+        self.assertEqual(len(self.asked), 4)                                                 # not asked again until the next start
+
+        self.web[igdb] = PNG
+        hub = start()
+        await settle(hub)
+        self.assertEqual((bool(hub.art_view("two")["hero"]), hub.art_view("two")["at"], hub.art_view("me")["at"]), (True, 47, 25))
+        self.assertNotIn(steam, self.asked[4:])                                              # that one was kept
 
 
 if __name__ == "__main__":

@@ -17,7 +17,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 import mock_site                                                          # noqa: E402
-from archway import app as app_module, launch, system                     # noqa: E402
+from archway import app as app_module, art, launch, system                     # noqa: E402
 from archway.config import Config, ConfigError                            # noqa: E402
 from archway.httpd import EventStream, HttpServer, json_response          # noqa: E402
 from archway.hub import Hub                                               # noqa: E402
@@ -37,6 +37,11 @@ class Sandbox(unittest.TestCase):
         self.profiles = Profiles().load_builtin()
         self.copied: list[str] = []                        # no test touches the real clipboard
         patcher = mock.patch.object(system, "copy_text", lambda text: not self.copied.append(text))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.asked: list[str] = []                         # nor asks the web for pictures
+        self.web: dict[str, bytes] = {}
+        patcher = mock.patch.object(art, "download", lambda url: (self.asked.append(url), self.web.get(url, b""))[1])
         patcher.start()
         self.addCleanup(patcher.stop)
 

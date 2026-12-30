@@ -80,6 +80,7 @@ class Hub:
         self._setup: dict[str, Optional[dict]] = {}   # game id -> how far its setup checklist is
         self.art = art.Art(os.path.join(os.path.dirname(config.path), "archway-art"))
         self._art: dict[str, dict] = {}               # game id -> where its pictures are, see art.py
+        self._art_asked: set = set()                  # (profile, kind) looked for on the web since Archway started
         for room in config.rooms:                     # a game that has got a profile of its own since it was added
             for game in room["games"]:
                 if game["profile"] == "ap_ingame":
@@ -337,16 +338,18 @@ class Hub:
     def art_view(self, game_id: str) -> dict:
         """Which pictures there are. Each is a mark that changes with the picture, or ""."""
         found = self._art.get(game_id) or {}
-        view: dict[str, Any] = {"own": bool(found.get("own"))}
+        view: dict[str, Any] = {"own": bool(found.get("own")), "at": 25}
         for kind in ("cover", "hero"):
             path = found.get(kind, "")
+            if kind == "hero" and os.path.basename(path).startswith("igdb-"):       # drawn for a cover: which part to show
+                view["at"] = self.art.numbers.get((self.config.game(game_id) or {}).get("profile", ""), {}).get("at", 25)
             view[kind] = f"{zlib.crc32(path.encode('utf-8')):x}-{found[kind + '_time']}" if path else ""
         return view
 
     async def refresh_art(self, only: str = "") -> None:
         """Look the pictures up, off the event loop; tell the page if any changed."""
-        def look(name: str, app_ids: list[int], libraries: list[str]) -> dict:
-            found = self.art.find(name, app_ids, libraries)
+        def look(name: str, app_ids: list[int], libraries: list[str], profile_id: str) -> dict:
+            found = self.art.find(name, app_ids, libraries, profile_id)
             for kind in ("cover", "hero"):
                 try:
                     found[kind + "_time"] = os.stat(found[kind]).st_mtime_ns if found[kind] else 0
@@ -359,9 +362,24 @@ class Hub:
         for game in list(self.config.games):
             if only in ("", game["id"]):
                 profile = self.profiles.get(game.get("profile", ""))
-                self._art[game["id"]] = await asyncio.to_thread(look, self.game_name(game, profile), art.steam_ids(profile), libraries)
+                self._art[game["id"]] = await asyncio.to_thread(look, self.game_name(game, profile), art.steam_ids(profile), libraries, game["profile"])
         if self._art != before:
             self._publish_games()
+        self._spawn(self._fetch_art())
+
+    async def _fetch_art(self) -> None:
+        """Get the public pictures of the games that have none, once per start, while the page is already in use."""
+        got = False
+        for game in list(self.config.games):
+            profile = self.profiles.get(game["profile"])
+            for kind in ("cover", "hero"):
+                key = (game["profile"], kind)
+                if key in self._art_asked or (self._art.get(game["id"]) or {}).get(kind):
+                    continue
+                self._art_asked.add(key)
+                got = await asyncio.to_thread(self.art.fetch, kind, art.steam_ids(profile), game["profile"]) or got
+        if got:
+            await self.refresh_art()
 
     # ------------------------------------------------------------------ setup checklists
     async def checklist(self, game: dict) -> list[dict]:
