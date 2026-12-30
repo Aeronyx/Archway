@@ -263,7 +263,8 @@ Against a local `ArchipelagoServer` (`--host 127.0.0.1`), from a copy of Archipe
 - KH2 Client and Metroid Prime Client joined the room. SOTN and Isaac opened the right client with the right address, and stop there without the disc or the game.
 - The file picker of a first start blocks the client long enough for its own connection attempt to time out. Pressing Connect afterwards works.
 - Clients share one saved address, so prefilled ones are started at least 15 seconds apart.
-- Not tested: the real games.
+- Real games: on 2026-12-29 the user started Monster Sanctuary and Kingdom Hearts 2 from Archway in their real room; both worked. The others have not been tried for real.
+- Play copies the room's address to the clipboard once the room has answered, in case the game or client asks for it.
 
 ## Trackers
 

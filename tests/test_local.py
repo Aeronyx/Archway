@@ -35,6 +35,10 @@ class Sandbox(unittest.TestCase):
         self.dir = temp.name
         self.ap_dir = self.file("ap", "ArchipelagoLauncher.exe" if system.IS_WINDOWS else "ArchipelagoLauncher")[0]
         self.profiles = Profiles().load_builtin()
+        self.copied: list[str] = []                        # no test touches the real clipboard
+        patcher = mock.patch.object(system, "copy_text", lambda text: not self.copied.append(text))
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def file(self, *parts: str, content: bytes = b"") -> tuple[str, str]:
         path = os.path.join(self.dir, *parts)
@@ -422,7 +426,8 @@ class PlayTests(HubSandbox, unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((status, [a["kind"] for a in body["plan"]["actions"]], started), (200, ["tracker", "start"], []))
 
                 status, body = await post(port, "/api/games/sm64/play", {})
-                self.assertEqual((status, body["started"]), (200, True))
+                self.assertEqual((status, body["started"], body["copied"]), (200, True, True))
+                self.assertEqual(self.copied, [hub.config.room["address"]])      # not by the dry run before it
                 self.assertEqual([name for name, _p in started], ["poptracker.exe", "sm64.us.f3dex2e.exe"])
                 self.assertEqual([data["text"] for kind, data in told if kind == "launch"],
                                  ["checking the room", "opening the tracker", "starting the game", ""])

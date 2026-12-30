@@ -100,6 +100,21 @@ def open_folder(path: str) -> None:
         webbrowser.open("file://" + path)
 
 
+def copy_text(text: str) -> bool:
+    """Put plain ASCII text, such as an address, on the clipboard. Windows only; False if it did not work.
+
+    Done here rather than by the page: a browser only allows it while its window is in front,
+    and by the time a sleeping room is awake the player may be somewhere else."""
+    if not IS_WINDOWS or not text.isascii():
+        return False
+    clip = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "clip.exe")
+    try:
+        return subprocess.run([clip], input=text.encode("ascii"), timeout=5, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, creationflags=_NO_WINDOW).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def find_app_browser() -> Optional[str]:
     """A Chromium-family browser that can show a page as a plain app window."""
     candidates: list[str] = []

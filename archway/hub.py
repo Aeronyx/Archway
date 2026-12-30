@@ -986,6 +986,8 @@ class Hub:
                 plan = await make_plan(game, tracker_only)
                 if plan.problems:
                     raise HttpError(409, "; ".join(plan.problems), "problems")
+                # the address is certain now, and a game or client may still ask for it
+                copied = not tracker_only and await asyncio.to_thread(system.copy_text, self.config.room["address"])
                 try:
                     await self.launcher.execute(plan, progress=tell)
                 except LaunchError as exc:
@@ -995,7 +997,7 @@ class Hub:
                 if not tracker_only:
                     self.publish("launch", {"game": game["id"], "text": ""})
                     self._publish_games()
-            return json_response({"started": True, "plan": plan.as_dict()})
+            return json_response({"started": True, "copied": copied, "plan": plan.as_dict()})
 
         async def yaml_list(_request: Request) -> Response:
             return json_response({"games": self.book.catalog(), "files": self.yaml_files(), "folder": self.yaml_folder})

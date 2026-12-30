@@ -587,10 +587,11 @@ function roomDialog(message) {
 async function play(game, options) {
   if (!options.tracker_only) { S.busy[game.id] = true; renderNews(); }
   try {
-    const { plan } = await api('POST', `/api/games/${game.id}/play`, options);
+    const { plan, copied } = await api('POST', `/api/games/${game.id}/play`, options);
     const warning = (game.tracker.kind !== 'poptracker' || !game.setup || game.setup.tracker) && plan.warnings[0];
-    if (warning) { say(warning, true); return; }
-    say(options.tracker_only ? 'Tracker opened' : `${game.name} started${game.after ? `. ${game.after}` : ''}`);
+    const address = copied ? '. Address copied' : '';
+    if (warning) { say(warning + address, true); return; }
+    say(options.tracker_only ? 'Tracker opened' : `${game.name} started${address}${game.after ? `. ${game.after}` : ''}`);
   } catch (error) {
     if (error.code === 'room') roomDialog(error.message); else say(error.message, true);
   } finally {
