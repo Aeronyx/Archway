@@ -42,6 +42,12 @@
   {
     "id": "enabled",
     "label": "Mod switched on",
+    "check": {
+      "files": [
+        "{game}/mods/*_3640861678/metadata.xml"
+      ],
+      "without": "disable.it"
+    },
     "note": "In the game, open Mods and enable The Archipelago of Isaac."
   },
   {

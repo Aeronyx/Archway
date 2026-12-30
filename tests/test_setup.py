@@ -101,6 +101,17 @@ class Finding(Sandbox):
         os.makedirs(os.path.join(self.steam, "workshop", "content", "250900", "3640861678"))
         self.assertTrue(self.rows("tboir")["mod"]["found"])
 
+    def test_isaac_mod_switched_on(self) -> None:
+        self.install(250900, "Isaac")
+        mod = ("steam", "steamapps", "common", "Isaac", "mods", "the archipelago of isaac_3640861678")
+        row = self.rows("tboir")["enabled"]                                  # the game has not copied the mod yet
+        self.assertEqual((row["found"], row["can_tick"]), (False, True))
+        self.file(*mod, "metadata.xml")
+        self.assertTrue(self.rows("tboir")["enabled"]["found"])
+        self.file(*mod, "disable.it")                                        # what the game's Mods menu leaves behind
+        row = self.rows("tboir")["enabled"]
+        self.assertEqual((row["found"], row["detail"], row["can_tick"]), (False, "Found, but switched off", True))
+
     def test_skul_mods_in_a_mod_manager(self) -> None:
         self.file("home", "roaming", "Thunderstore Mod Manager", "DataFolder", "SkulTheHeroSlayer", "profiles", "Default",
                   "BepInEx", "plugins", "Jeffdev-SkulAPMod", "SkulAPMod.dll")

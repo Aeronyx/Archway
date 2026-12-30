@@ -17,6 +17,8 @@ The items are data, in data/setup/<profile id>.json (or under "setup" in a playe
                     {"pack": uid}                    PopTracker has this pack
                     {"files": [...], "version": "7."}  one of these files exists (its manifest's
                                                      version starting like this)
+                    {"files": [...], "without": "disable.it"}  ... and no file of that name is
+                                                     next to it (how a game marks a mod as off)
 
 File patterns may use {game} (the game's folder, from Steam or from game_exe), {setting:dir},
 {setting:stem}, * and %VARIABLES%. Only reading happens here: nothing is installed or changed.
@@ -204,6 +206,10 @@ class Checker:
         wrong = ""
         for pattern in check.get("files", []):
             for path in self._find(pattern):
+                beside = path if os.path.isdir(path) else os.path.dirname(path)
+                if check.get("without") and os.path.exists(os.path.join(beside, check["without"])):
+                    wrong = "Found, but switched off"
+                    continue
                 if not check.get("version"):
                     return True, ""
                 found = re.search(r'"version"\s*:\s*"([^"]+)"', _read(path), re.I)
