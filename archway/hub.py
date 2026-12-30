@@ -17,7 +17,7 @@ import uuid
 import zlib
 from typing import Any, Optional
 
-from . import __version__, art, patches, room as roomlib, setup, system, yamls
+from . import __version__, art, patches, room as roomlib, setup, system, update, yamls
 from .apclient import DataPackage
 from .config import Config, ConfigError
 from .feed import FeedError, FeedService
@@ -45,7 +45,7 @@ SHORTCUT_ABOUT = "One window for your Archipelago multiworld"
 class Hub:
     def __init__(self, config: Config, profiles: Profiles, *, ap_dir: str, inside_archipelago: bool,
                  cache_dir: str, shared_datapackage_dir: str = "", wake_seconds: float = 50.0,
-                 restart_args: tuple = ()) -> None:
+                 restart_args: tuple = (), update_feed: str = "") -> None:
         self.config = config
         self.profiles = profiles
         self.ap_dir = ap_dir
@@ -54,6 +54,8 @@ class Hub:
         self.poll_seconds = 2.5                       # how often a waking room is looked for
         self.restart_args = tuple(restart_args)       # what a shortcut must pass to start Archway this same way
         self.stop = asyncio.Event()
+        packaged = getattr(sys, "frozen", False) and system.IS_WINDOWS and not inside_archipelago
+        self.updater = update.Updater(self.publish, exe=sys.executable if packaged else "", feed=update_feed)
 
         self.subscribers: set = set()
         self.had_subscriber = False
@@ -218,8 +220,12 @@ class Hub:
             "hints": self.feed.hints,
             "items": self.feed.items,
             "site": self.site_view(),
-            "settings": {"feed": self.config.data["feed"], "tools": self.config.tools},
+            "settings": self.settings_view(),
+            "update": self.updater.view(),
         }
+
+    def settings_view(self) -> dict:
+        return {"feed": self.config.data["feed"], "tools": self.config.tools, "update": self.config.data["update"]}
 
     def _publish_games(self) -> None:
         self.publish("games", {"games": [self.game_view(g) for g in self.config.games], "rooms": self.rooms_view()})
@@ -740,10 +746,27 @@ class Hub:
         self._spawn(self.refresh_devices())
         self._spawn(self.refresh_setup())
         self._spawn(self._follow_site())
+        self._spawn(self._follow_updates())
         if self.config.room.get("address") or self.config.room.get("url"):
             self._spawn(self.room_check(find=False))
         if self.config.data["feed"].get("auto_connect") and self.config.games:
             self._spawn(self._auto_feed())
+
+    async def _follow_updates(self) -> None:
+        await self.updater.tidy()
+        while not self.stop.is_set():
+            if self.config.data["update"].get("auto"):
+                await self.updater.check()
+            await asyncio.sleep(update.EVERY_SECONDS)
+
+    def update_now(self) -> None:
+        """Exit, and come back as the new version. Not while a game is on: the next copy would not know about it."""
+        if self.updater.state != "ready":
+            raise HttpError(409, "There is no update ready.", "update")
+        if self._launching or any(self.launcher.running(game["id"]) for room in self.config.rooms for game in room["games"]):
+            raise HttpError(409, "A game is running. Archway updates by itself once you close it.", "running")
+        self.updater.restart = True
+        self.stop.set()
 
     async def _auto_feed(self) -> None:
         try:
@@ -1042,6 +1065,14 @@ class Hub:
             self.last_subscriber_gone = time.monotonic()        # give the window it opens time to connect
             return json_response({"app": "archway", "version": __version__, "pages_open": len(self.subscribers)})
 
+        async def update_check(_request: Request) -> Response:
+            await self.updater.check()
+            return json_response(self.updater.view())
+
+        async def update_apply(_request: Request) -> Response:
+            self.update_now()
+            return json_response({"updating": self.updater.version})
+
         async def app_shortcut(_request: Request) -> Response:
             try:
                 path = await asyncio.to_thread(self.make_shortcut)
@@ -1104,6 +1135,10 @@ class Hub:
                     feed["auto_connect"] = bool(body["feed"]["auto_connect"])
                 if body["feed"].get("slots") in ("first", "all"):
                     feed["slots"] = body["feed"]["slots"]
+            if isinstance(body.get("update"), dict) and "auto" in body["update"]:
+                self.config.data["update"]["auto"] = bool(body["update"]["auto"])
+                if self.config.data["update"]["auto"]:
+                    self._spawn(self.updater.check())
             if isinstance(body.get("tools"), dict):
                 for name in ("delfinovin", "poptracker"):
                     if name in body["tools"]:
@@ -1116,7 +1151,7 @@ class Hub:
                 if folder:
                     self.ap_dir = self.launcher.ap_dir = folder
             self._save()
-            self.publish("settings", {"settings": {"feed": self.config.data["feed"], "tools": self.config.tools}})
+            self.publish("settings", {"settings": self.settings_view()})
             self._publish_games()
             await self.refresh_setup()
             return json_response({"saved": True})
@@ -1160,6 +1195,8 @@ class Hub:
         server.add("POST", "/api/yaml/folder", yaml_folder)
         server.add("POST", "/api/app/show", app_show)
         server.add("POST", "/api/app/shortcut", app_shortcut)
+        server.add("POST", "/api/update/check", update_check)
+        server.add("POST", "/api/update/apply", update_apply)
         server.add("POST", "/api/pick", pick)
         server.add("POST", "/api/feed/connect", feed_connect)
         server.add("POST", "/api/feed/disconnect", feed_disconnect)

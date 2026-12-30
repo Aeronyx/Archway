@@ -74,7 +74,7 @@ const S = {
   state: null, page: 'game', game: '', setupOpen: '', setups: {}, setupAsk: {}, busy: {}, dirty: {},
   players: null, picked: new Set(), playersAsked: false, rawConfig: null, menuAnchor: null, roomNote: null,
   tab: 'log', slot: '', feedState: '', entries: [], unread: 0, allHistory: false, log: null, limit: 500, newSince: 0, onlyMine: false, older: false,
-  hintSort: ['status', true], showFound: false, itemNames: {},
+  hintSort: ['status', true], showFound: false, itemNames: {}, updating: false,
 };
 const $ = (id) => document.getElementById(id);
 
@@ -196,6 +196,7 @@ function listen() {
     handle(JSON.parse(event.data));
   };
   stream.onerror = () => {
+    if (S.updating) { stream.close(); return; }
     streamFailures += 1;
     if (streamFailures < 3) return;
     window.close();                     // Archway is gone: its window goes with it, where the browser allows
@@ -248,6 +249,7 @@ function handle(message) {
       break;
     case 'site': st.site = message.site; renderSide(); if (viewing('log')) loadLog().then(() => seen(false)); break;
     case 'hints': st.hints = message.hints; if (viewing('hints')) renderPage(); break;
+    case 'update': st.update = message.update; renderSide(); if (S.page === 'settings') renderPage(); break;
     case 'settings': st.settings = message.settings; if (S.page === 'settings') renderPage(); break;
     case 'toast': say(message.text, message.level !== 'info'); break;
     default: break;
@@ -366,9 +368,36 @@ function renderSide() {
     }),
     item('add', S.page === 'add', null, h('span', { class: 'tile small empty', 'aria-hidden': 'true' }, '+'), h('span', { class: 'who' }, 'Add a game')),
     h('span', { class: 'grow' }),
+    st.update.state === 'ready' ? h('button', { type: 'button', class: 'item update', onclick: updateNow }, `Update to ${st.update.version}`) : null,
     item('archipelago', S.page === 'archipelago', null, 'Archipelago', fresh ? h('span', { class: 'count' }, fresh > 99 ? '99+' : fresh) : null),
     item('yamls', S.page === 'yamls', null, 'Yamls'),
     item('settings', S.page === 'settings', null, 'Settings'));
+}
+
+// ---------------------------------------------------------------- updates
+// Archway exits and the new version takes over this window: wait for it, then load its page.
+async function updateNow() {
+  if (!await attempt(() => api('POST', '/api/update/apply'))) return;
+  S.updating = true;
+  const old = S.state.app.version;
+  $('stopped').textContent = `Updating to ${S.state.update.version}\u2026`;
+  $('stopped').hidden = false;
+  for (let tries = 0; tries < 60; tries += 1) {
+    await new Promise((done) => { setTimeout(done, 1000); });
+    const state = await api('GET', '/api/state').catch(() => null);
+    if (state && (state.app.version !== old || tries > 20)) {
+      sessionStorage.setItem('archway-updated', state.app.version === old ? '' : state.app.version);
+      location.reload();
+      return;
+    }
+  }
+  $('stopped').textContent = 'Archway did not come back. Close this window and start it again.';
+}
+
+function updateText() {
+  const { state, version, detail, checked } = S.state.update;
+  return { idle: 'Not looked yet', checking: 'Looking\u2026', downloading: `Getting ${version}\u2026`, latest: `Up to date${checked ? `, looked ${clock(checked)}` : ''}`,
+    ready: `${version} is ready. It is put in place when you close Archway.`, blocked: detail, failed: detail }[state] || '';
 }
 
 // ---------------------------------------------------------------- a game
@@ -1212,6 +1241,14 @@ function renderSettings() {
     h('div', { class: 'row' }, h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'auto', checked: st.settings.feed.auto_connect, onchange: saveSettings }), 'Connect when Archway opens')),
     h('div', { class: 'row' }, h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'all', checked: st.settings.feed.slots === 'all', onchange: saveSettings }), 'One connection per slot')),
 
+    st.update.state === 'off' ? null : [h('h2', {}, 'Updates'),
+      h('div', { class: 'row' }, h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.settings.update.auto,
+        onchange: (event) => { event.target.blur(); attempt(() => api('POST', '/api/settings', { update: { auto: event.target.checked } }), 'Saved'); } }), 'Update automatically')),
+      h('div', { class: 'row' }, h('span', { class: 'grow ' + (['blocked', 'failed'].includes(st.update.state) ? 'bad' : 'muted') }, updateText()),
+        st.update.state === 'ready' ? h('button', { class: 'primary', type: 'button', onclick: updateNow }, 'Update now')
+          : st.update.state === 'blocked' ? h('button', { type: 'button', onclick: () => openLink(st.update.page) }, 'Open the download page')
+            : h('button', { type: 'button', disabled: ['checking', 'downloading'].includes(st.update.state), onclick: () => attempt(() => api('POST', '/api/update/check')) }, 'Check now'))],
+
     st.app.can_shortcut ? [h('h2', {}, 'Shortcut'),
       h('div', { class: 'row' }, h('button', { type: 'button', onclick: async () => {
         const made = await attempt(() => api('POST', '/api/app/shortcut'));
@@ -1258,5 +1295,8 @@ function renderSettings() {
   S.feedState = S.state.feed.state;
   renderRoom();
   show('game');
+  const updated = sessionStorage.getItem('archway-updated');
+  if (updated) say(`Updated to ${updated}`);
+  sessionStorage.removeItem('archway-updated');
   listen();
 }());

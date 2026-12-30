@@ -51,6 +51,8 @@ In development, and made for a small group of friends. What has been tested and 
 1. Download `Archway.exe` from the [latest release](https://github.com/Aeronyx/Archway/releases/latest) and open it. There is nothing to install.
 2. If Windows warns that it does not know the app, click "More info", then "Run anyway".
 
+From version 0.4.0 on, Archway keeps itself up to date: it downloads a new release in the background and puts it in place when you close it, or right away with the button that appears. Settings has a switch for this.
+
 You need Windows. Symphony of the Night, Metroid Prime, Kingdom Hearts 2 and Isaac also need [Archipelago](https://github.com/ArchipelagoMW/Archipelago/releases) itself.
 
 First use: paste the link to your room's page, tick the slots that are yours, and work down each game's list.
@@ -88,7 +90,7 @@ python tools/build_apworld.py
 | `archway/data/setup/` | What each game needs: the setup lists |
 | `archway/data/options/` | Each game's options, for the yaml maker |
 | `archway/data/ui/` | The page: plain HTML, CSS and JavaScript |
-| `tests/` | 129 tests; `python -m unittest discover -s tests -t .` |
+| `tests/` | 137 tests; `python -m unittest discover -s tests -t .` |
 | `tools/build_exe.py` | Builds `Archway.exe` |
 | `tools/build_apworld.py` | Packages `archway/` for Archipelago |
 | `tools/build_options.py` | Exports the games' options from an Archipelago install |

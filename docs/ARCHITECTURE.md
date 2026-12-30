@@ -76,6 +76,7 @@ Starting inside Archipelago takes about three seconds before Archway's own code 
 | `httpd.py` | The local web server for the page |
 | `hub.py` | State, room logic, and every API route |
 | `app.py` | Command line, start-up, one copy at a time, exit when the window is closed |
+| `update.py` | Archway.exe updating itself from this repository's releases |
 | `art.py` | The games' pictures: Steam's, or the player's own |
 | `data/ui/` | The page: plain HTML, CSS and JavaScript, no build step |
 
@@ -183,6 +184,20 @@ Problems stop a launch (a required path missing). Warnings do not (tracker switc
 
 A session lasts until the profile's `watch` says the game is gone. While it lasts the row says "Running" and Play is off; "Start again" in the menu overrides that. The controller bridge is closed when the session ends, but only if Archway started it and no other running game still uses it.
 
+## Updates
+
+`update.py` looks at the latest GitHub release at start and every six hours, and only in the packaged Archway.exe. It sends nothing about the player.
+
+- A newer version is downloaded next to the program as `Archway.update.exe`. It is kept only if its SHA-256 is the one GitHub lists for the file and it answers `--version` with the version it should have.
+- The swap happens when Archway exits, never while it runs: a packaged Python program still reads modules from its own file. If the swap fails, the old program stays.
+- "Update to ..." exits, swaps and starts the new version on the same port with the same token, so the open window carries on. It is refused while a game runs, because the new copy would not know about it.
+- `Archway.old.exe` is removed once the new version has started.
+- Whoever can publish a release here decides what runs on every player's computer. Keep that group small.
+
+Tested with two real builds and a local feed (`--update-feed`, hidden): the button, closing the window, and a damaged download. The download from GitHub itself was tested from source.
+
+**To release:** raise the version in `archway/__init__.py` and `archway/archipelago.json`, run the tests, run `tools/build_exe.py`, and publish a release tagged `v<version>` with the file named `Archway.exe`. A release marked as pre-release is not offered to anyone.
+
 ## Settings file
 
 `archway.json`. Inside Archipelago it defaults to Archipelago's folder, on its own to `~/.archway/`, and `--config` or `ARCHWAY_CONFIG` overrides both. It holds the room (page link, address, password, seed), the games (profile, slot, tracker on/off, controller, the profile's settings) and shared tools.
@@ -195,7 +210,7 @@ The desktop shortcut made from Settings (or by `--make-shortcut`) starts Archway
 python -m unittest discover -s tests -t .
 ```
 
-129 tests, no network and no real programs: a fake WebSocket and Archipelago server (`tests/fakes.py`), the stand-in web host (`tools/mock_site.py`), and stand-in processes.
+137 tests, no network and no real programs: a fake WebSocket and Archipelago server (`tests/fakes.py`), the stand-in web host (`tools/mock_site.py`), and stand-in processes.
 
 | What | Tested how |
 |---|---|

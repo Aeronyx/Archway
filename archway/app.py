@@ -22,7 +22,7 @@ import urllib.request
 import webbrowser
 from typing import Any, Optional
 
-from . import __version__, system
+from . import __version__, system, update
 from .config import Config, ConfigError
 from .httpd import HttpServer
 from .hub import Hub
@@ -34,6 +34,7 @@ log = logging.getLogger("archway")
 # browser (where the player left the window) belongs to that address. Any free port is used
 # if this one is taken.
 PREFERRED_PORT = 47823
+RESUME_SECONDS = 20.0                 # after an update: how long to wait for the open page to come back
 
 
 def _archipelago() -> Optional[Any]:
@@ -70,6 +71,7 @@ def parse_args(argv: Optional[list[str]]) -> argparse.Namespace:
                         help="how long after the page is closed Archway exits")
     parser.add_argument("--wake-seconds", type=float, default=50.0, help="how long to wait for a sleeping room")
     parser.add_argument("--token", help=argparse.SUPPRESS)       # fixed token, for automated tests
+    parser.add_argument("--update-feed", default="", help=argparse.SUPPRESS)      # another release feed, for tests
     parser.add_argument("--version", action="version", version=f"Archway {__version__}")
     return parser.parse_args(argv)
 
@@ -133,6 +135,7 @@ def _forget_instance(path: str) -> None:
 # --------------------------------------------------------------------------- start
 def main(argv: Optional[list[str]] = None) -> None:
     args = parse_args(sys.argv[1:] if argv is None else argv)
+    resumed = update.resumed()
     utils = _archipelago()
     inside = utils is not None
 
@@ -181,13 +184,14 @@ def main(argv: Optional[list[str]] = None) -> None:
     # what a shortcut has to repeat so that it starts Archway with these same settings
     restart_args = ("--config", path) if (args.config or os.environ.get("ARCHWAY_CONFIG")) else ()
     hub_options = dict(ap_dir=ap_dir, inside_archipelago=inside, cache_dir=cache_dir,
-                       shared_datapackage_dir=shared, wake_seconds=args.wake_seconds, restart_args=restart_args)
+                       shared_datapackage_dir=shared, wake_seconds=args.wake_seconds, restart_args=restart_args,
+                       update_feed=args.update_feed)
 
     try:
         if args.make_shortcut:
             print(asyncio.run(_make_shortcut(config, profiles, hub_options)), flush=True)
         else:
-            asyncio.run(_serve(args, config, profiles, hub_options, running_note))
+            asyncio.run(_serve(args, config, profiles, hub_options, running_note, resumed))
     except KeyboardInterrupt:
         pass
     except OSError as exc:
@@ -200,10 +204,10 @@ async def _make_shortcut(config: Config, profiles: Profiles, hub_options: dict) 
 
 
 async def _serve(args: argparse.Namespace, config: Config, profiles: Profiles, hub_options: dict,
-                 running_note: str) -> None:
-    token = args.token or secrets.token_urlsafe(24)
+                 running_note: str, resumed: Optional[tuple[int, str]] = None) -> None:
+    token = args.token or (resumed[1] if resumed else secrets.token_urlsafe(24))
     hub = Hub(config, profiles, **hub_options)
-    server = HttpServer(token, port=args.port or PREFERRED_PORT)
+    server = HttpServer(token, port=args.port or (resumed[0] if resumed else PREFERRED_PORT))
     hub.register(server)
     try:
         port = await server.start()
@@ -217,16 +221,26 @@ async def _serve(args: argparse.Namespace, config: Config, profiles: Profiles, h
     log.info("Archway %s is running; settings: %s", __version__, config.path)
     print(f"Archway is running at {url}", flush=True)
 
-    if not args.no_window:
+    def open_page() -> None:
+        if args.no_window:
+            return
         if args.browser:
             webbrowser.open(url)
         else:
             system.open_window(url)
 
+    if not resumed:                                   # else the page is there and finds this copy by itself
+        open_page()
+    started = asyncio.get_running_loop().time()
+
     await hub.startup()
     try:
         while not hub.stop.is_set():
             await asyncio.sleep(1)
+            if resumed and (hub.had_subscriber or asyncio.get_running_loop().time() - started > RESUME_SECONDS):
+                if not hub.had_subscriber:
+                    open_page()                       # the page was closed meanwhile, or is on another port
+                resumed = None
             if not args.keep_running and hub.idle(args.idle_seconds):
                 log.info("the page is closed: exiting")
                 break
@@ -235,3 +249,6 @@ async def _serve(args: argparse.Namespace, config: Config, profiles: Profiles, h
         _forget_instance(running_note)
         await hub.shutdown()
         await server.stop()
+        hub.updater.swap()
+        if hub.updater.restart:                       # the new version, or this one again if the swap did not work
+            hub.updater.start_again(port, token)

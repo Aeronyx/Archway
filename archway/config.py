@@ -7,6 +7,7 @@
     active  the id of the room the page is showing
     tools   programs shared by several games (controller bridge, a default tracker)
     ticked  setup checklist items the player ticked by hand, by profile
+    update  whether Archway.exe updates itself
 
 A file from before version 2, with one "room" and one list of "games", is read as
 one room. The file is rewritten whole and atomically, so a crash never leaves half a file.
@@ -28,6 +29,7 @@ DEFAULTS: dict[str, Any] = {
     "feed": {"auto_connect": False, "slots": "first"},      # "first" = follow the room as the first game's slot; "all"
     "tools": {"delfinovin": "", "poptracker": ""},
     "ticked": {},
+    "update": {"auto": True},
     "rooms": [],
 }
 

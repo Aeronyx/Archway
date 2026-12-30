@@ -65,6 +65,7 @@ label.check { display: inline-flex; align-items: center; gap: 6px; cursor: point
 #nav .item { flex: none; border: 0; display: flex; align-items: center; gap: 10px; padding: 6px 8px; text-align: left; color: var(--text); min-height: 32px; }
 #nav .item:hover { background: var(--bg); }
 #nav .item.on { background: var(--raised); }
+#nav .item.update { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
 #nav .who { flex: 1; min-width: 0; display: grid; }
 #nav .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #nav .line2 { color: var(--muted); font-size: 12px; }
