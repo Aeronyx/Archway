@@ -310,9 +310,21 @@ To the player a room is a multiworld. The side has two levels: the list of multi
 
 Everything is fetched only when the player presses a button, apart from a look for newer releases when a game's page is opened, at most every six hours. A download is checked against the digest GitHub gives. Archway puts a world file in `custom_worlds` only when asked; one that is there already is replaced only after a yes, since a running multiworld may need it, and is kept in `archway-games/replaced/`.
 
+## Host page
+
+`host.py` keeps the yamls of the run being prepared in `archway-host/yamls` and gets them read by the hidden Archipelago (`helper.py`), with the generator's own functions, so what passes here passes there. Problems across yamls, such as two slots of one name, are found by Archway itself.
+
+Generating runs `ArchipelagoGenerate` without a window, each try in a folder of its own. `explain` reads its output:
+
+- a mistake in a yaml or a missing ROM fails every time: it stops at once;
+- items that could not be placed are bad luck that another seed may not have: up to 10 tries;
+- anything else gets another chance, until the same thing happened three times in a row.
+
+If it still fails, every slot is generated alone, three at a time. Those that fail even then are named as the cause; if none does, the yamls leave too little room together. The result goes to `archway-host/output`. Archway never uploads it.
+
 ## Checks page
 
-Which checks are in logic only the game's own world can tell, so `tracker.py` starts the player's Archipelago hidden, with a world of ours in it (`data/tracker`, hidden from the launcher). That world drives the core of Universal Tracker, which rebuilds the slot's game and asks its logic. Universal Tracker is not part of Archway: it is downloaded from its own releases when the player presses "Set it up", and one that is there already is left alone.
+Which checks are in logic only the game's own world can tell, so `tracker.py` asks the player's Archipelago, which `helper.py` runs hidden with a world of ours in it (`data/tracker`, not shown in the launcher). That world drives the core of Universal Tracker, which rebuilds the slot's game and asks its logic. Universal Tracker is not part of Archway: it is downloaded from its own releases when the player presses "Set it up", and one that is there already is left alone.
 
 - The helper connects to a port on 127.0.0.1 and proves with a one-time key that Archway started it. Then it is one JSON line per question: `start` a slot, `update` it with the items and open checks. It starts when a connected slot's Checks page is first opened, serves all slots, and exits when its connection closes: on disconnect, when another room is opened, or with Archway. It takes about 5 seconds to load and 270 MB.
 - Some games tell their client all that is needed. The others need the yaml: `find_yaml` looks in Archway's own yamls and Archipelago's `Players` folder, or takes the file the player chose. The helper gets a copy for this one slot. Options left to `random` are filled in from the slot data where the game tells them, and are named on the page where it does not.

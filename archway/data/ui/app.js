@@ -259,6 +259,7 @@ function handle(message) {
     case 'site': st.site = message.site; renderSide(); if (viewing('log')) loadLog().then(() => seen(false)); if (viewing('items')) loadItems(); break;
     case 'hints': st.hints = message.hints; if (viewing('hints')) renderPage(); if (viewing('items')) loadItems(); break;
     case 'items': st.items = message.items; if (viewing('items')) loadItems(); break;
+    case 'host': hostNews(message.host); break;
     case 'checks': if (message.checks.slot === S.slot) { S.checks = message.checks; if (viewing('checks')) fillChecks(); } break;
     case 'update': st.update = message.update; renderSide(); if (S.page === 'settings') renderPage(); break;
     case 'settings': st.settings = message.settings; if (S.page === 'settings') renderPage(); break;
@@ -270,7 +271,7 @@ function handle(message) {
 // ---------------------------------------------------------------- pages
 // The side has two levels: the multiworlds, and inside one its games and its Archipelago page.
 // A game's page sets it up and starts it. The Archipelago page is the text client: Log, Items and Hints.
-const PAGES = ['worlds', 'game', 'add', 'archipelago', 'library', 'yamls', 'settings'];
+const PAGES = ['worlds', 'game', 'add', 'archipelago', 'host', 'library', 'yamls', 'settings'];
 
 function currentGame() {
   const { games } = S.state;
@@ -289,6 +290,7 @@ function show(page, options) {
   for (const name of PAGES) $('page-' + name).hidden = name !== page;
   if (page === 'yamls' && !Y.edit) loadYamls();
   if (page === 'library') openLibrary();
+  if (page === 'host') openHost();
   renderNews();
   if (page === 'game') loadSetup(currentGame());
   if (viewing('log')) { S.limit = LINES; openLog(); }
@@ -404,6 +406,7 @@ function renderSide() {
     h('span', { class: 'grow' }),
     st.update.state === 'ready' ? h('button', { type: 'button', class: 'item update', onclick: updateNow }, `Update to ${st.update.version}`) : null,
     S.inWorld ? item('archipelago', S.page === 'archipelago', null, 'Archipelago', fresh ? h('span', { class: 'count' }, fresh > 99 ? '99+' : fresh) : null) : null,
+    item('host', S.page === 'host', null, 'Host', H.view && H.view.job.state === 'running' ? h('span', { class: 'count' }, 'generating') : null),
     item('library', S.page === 'library', null, 'Games'),
     item('yamls', S.page === 'yamls', null, 'Yamls'),
     item('settings', S.page === 'settings', null, 'Settings'));
@@ -1426,6 +1429,140 @@ function fillChecks() {
     section('later', 'Not yet', view.later.filter(fits), false, false),
     h('p', { class: 'muted small' }, `Worked out by Universal Tracker ${view.tracker}`));
   box.scrollTop = top;
+}
+
+// ---------------------------------------------------------------- host
+// Everybody's yamls, what is wrong with them, and the file for the website.
+const H = { view: null, spoiler: true, details: false };
+const HOST_RULES = { hint_cost: 'Hint cost', release_mode: 'Release', collect_mode: 'Collect', remaining_mode: 'Remaining' };
+
+async function openHost() {
+  renderHost();
+  const view = await attempt(() => api('GET', '/api/host'));
+  if (view) hostNews(view);
+}
+
+function hostNews(view) {
+  const before = H.view && H.view.job.state;
+  H.view = view;
+  if (before === 'running' && view.job.state !== 'running') {
+    if (view.job.state === 'done') say('The multiworld is generated');
+    if (view.job.state === 'failed') say('The multiworld could not be generated', true);
+  }
+  renderSide();
+  if (S.page === 'host') renderHost();
+}
+
+const host = async (what, body, done) => {
+  const view = await attempt(() => api('POST', `/api/host/${what}`, body), done);
+  if (view) hostNews(view);
+};
+
+async function takeYamls(list) {
+  const files = [];
+  for (const file of list) {
+    if (!/\.ya?ml$/i.test(file.name)) { say(`${file.name} is not a yaml`, true); return; }
+    files.push({ name: file.name, text: await file.text() });
+  }
+  if (files.length) host('add', { files });
+}
+window.addEventListener('dragover', (event) => { if (S.page === 'host') { event.preventDefault(); $('page-host').classList.add('over'); } });
+window.addEventListener('dragleave', (event) => { if (!event.relatedTarget) $('page-host').classList.remove('over'); });
+window.addEventListener('drop', (event) => {
+  if (S.page !== 'host') return;
+  event.preventDefault();
+  $('page-host').classList.remove('over');
+  takeYamls([...event.dataTransfer.files]);
+});
+
+function hostSlots(view) {
+  const row = (slot) => h('tr', {},
+    h('td', { class: 'tight' }, h('span', { class: 'mark' }, slot.problem ? h('span', { class: 'bad' }, '!') : slot.checked ? h('span', { class: 'good' }, '\u2713') : h('span', { class: 'muted' }, '\u2026'))),
+    h('td', {}, h('b', { class: 'p-player' }, slot.name || slot.file), h('div', { class: 'small ' + (slot.problem ? 'bad' : 'muted') }, slot.problem || `${slot.game}${slot.version && slot.version !== '0.0.0' ? ` ${slot.version}` : ''}`)),
+    h('td', { class: 'tight' }, slot.missing ? slot.own_world
+      ? h('button', { type: 'button', onclick: async () => { if (await installWorld({ profile: slot.own_world })) host('check'); } }, 'Put it in Archipelago')
+      : h('button', { type: 'button', onclick: () => { L.key = ''; L.find = slot.game; show('library'); } }, 'Find it under Games') : null),
+    h('td', { class: 'tight' }, h('button', { type: 'button', class: 'link', 'aria-label': `Remove ${slot.file}`, title: slot.file, onclick: () => host('remove', { file: slot.file }) }, 'Remove')));
+  return h('table', {}, h('tbody', {}, view.slots.map(row)));
+}
+
+// What friends need to know, ready to paste in a chat.
+function groupMessage(job) {
+  const games = [...new Map(job.slots.map((slot) => [slot.game, slot])).values()].sort((a, b) => a.game.localeCompare(b.game));
+  return [`New multiworld with ${job.slots.length} slots.`, `Room: ${job.room || '(paste the room link here)'}`, '', 'Worlds it was generated with:',
+    ...games.map((slot) => `- ${slot.game}${slot.version && slot.version !== '0.0.0' ? ` ${slot.version}` : ''}`), '', `In Archway: Multiworlds, "Add a multiworld", paste the room link, pick your player.`].join('\n');
+}
+
+const plainly = (said) => said.split('\n')[0].replace(/^[\w.]+(Error|Exception): /, '');
+
+function hostJob(view) {
+  const { job } = view;
+  if (job.state === 'running') {
+    return h('div', { class: 'note' }, h('b', {}, job.stage), job.try > 1 ? h('span', { class: 'muted' }, ` Try ${job.try} of ${job.of}`) : null,
+      job.failures.length ? h('div', { class: 'muted small' }, `Last time: ${plainly(job.failures[job.failures.length - 1])}`) : h('div', { class: 'muted small' }, 'This can take some minutes. If Archipelago asks for a ROM in a window, choose it there.'),
+      h('div', { class: 'row' }, h('button', { type: 'button', onclick: () => host('stop') }, 'Stop')));
+  }
+  if (job.state === 'failed') {
+    const { alone } = job;
+    return h('div', { class: 'note alert' }, h('b', {}, `Could not be generated${job.tries > 1 ? ` in ${job.tries} tries` : ''}. `),
+      alone.length ? [h('p', {}, alone.length === 1 ? 'This slot fails even by itself, so its yaml or world is the cause:' : 'These slots fail even by themselves, so their yamls or worlds are the cause:'),
+        alone.map((slot) => h('p', {}, h('b', { class: 'p-player' }, slot.name), `, ${slot.game}`, h('div', { class: 'small bad' }, plainly(slot.said))))]
+        : [h('p', { class: 'bad' }, /FillError/.test(job.said) ? plainly(job.said) : job.said.split('\n').slice(0, 6).join('\n')),
+          /FillError/.test(job.said) || job.luck ? h('p', {}, 'Each game works by itself, but together there was no room to place every item. It helps if somebody loosens a yaml: fewer excluded or local items, "minimal" accessibility, or more checks.') : null],
+      h('details', { class: 'muted small' }, h('summary', {}, 'What Archipelago said'), h('pre', {}, job.tail)));
+  }
+  if (job.state === 'done') {
+    const step = (number, ...kids) => h('li', {}, h('span', { class: 'mark' }, number), h('div', { class: 'grow' }, kids[0]), kids.slice(1));
+    const link = h('input', { type: 'text', class: 'grow', placeholder: 'https://archipelago.gg/room/\u2026', 'aria-label': 'Room link', spellcheck: 'false' });
+    return h('div', { class: 'note' }, h('b', { class: 'good' }, 'The multiworld is ready. '), h('span', { class: 'muted' }, `${job.slots.length} slots, ${clock(job.time)}${job.tries > 1 ? `, after ${job.tries} tries` : ''}`),
+      h('ul', { class: 'checklist' },
+        step('1', ['Upload ', h('span', { class: 'mono' }, job.file), ' on the website, then press "Create New Room" there.'], h('button', { type: 'button', onclick: () => host_folder() }, 'Show the file'), h('button', { type: 'button', class: 'primary', onclick: () => openLink('https://archipelago.gg/uploads') }, 'Open the upload page')),
+        job.room ? step('\u2713', 'The room is in Archway') : step('2', ['Add the room to Archway', h('form', { class: 'row', onsubmit: async (event) => {
+          event.preventDefault();
+          link.blur();
+          if (!link.value.trim() || !await attempt(() => api('POST', '/api/rooms', { text: link.value }))) return;
+          S.adding = false;
+          S.page = 'game';
+          await freshState();
+        } }, link, h('button', { type: 'submit' }, 'Add'))]),
+        step('3', 'Tell your group: the room link, and which version of each world was used.', h('button', { type: 'button', onclick: () => copy(groupMessage(job), 'Message') }, 'Copy a message'))));
+  }
+  if (job.state === 'stopped') return h('div', { class: 'note muted' }, 'Stopped.');
+  return null;
+}
+
+const host_folder = () => attempt(() => api('POST', '/api/host/folder'));
+
+function renderHost() {
+  const page = draw('host', renderHost);
+  if (!page || S.page !== 'host') return;
+  const { view } = H;
+  if (!view) { fill(page, h('div', { class: 'settings library' }, h('h1', {}, 'Host a multiworld'), h('p', { class: 'muted' }, 'Loading\u2026'))); return; }
+  const running = view.job.state === 'running';
+  const bad = view.slots.filter((slot) => slot.problem).length;
+  const checked = view.slots.length && view.slots.every((slot) => slot.checked);
+  const input = h('input', { type: 'file', multiple: true, accept: '.yaml,.yml', hidden: true, onchange: () => takeYamls([...input.files]) });
+  const rules = Object.entries(view.rules || {}).filter(([, value]) => value);
+  const top = page.scrollTop;
+  fill(page, h('div', { class: 'settings library' }, h('h1', {}, 'Host a multiworld'),
+    h('p', { class: 'muted' }, 'Collect everybody\u2019s yamls, and Archway has your Archipelago make the multiworld from them.'),
+    view.ready ? null : h('div', { class: 'note' }, 'Generating needs Archipelago on this computer. Install it, then choose its folder under Settings if Archway does not find it. ', h('a', { href: 'https://github.com/ArchipelagoMW/Archipelago/releases/latest', target: '_blank', rel: 'noreferrer' }, 'Download')),
+    hostJob(view),
+    h('h2', {}, 'Yamls', view.slots.length ? h('span', { class: 'count' }, `${view.slots.length} slot${view.slots.length === 1 ? '' : 's'}`) : null),
+    h('div', { class: 'row wrap' }, input, h('button', { type: 'button', class: view.slots.length ? '' : 'primary', disabled: running, onclick: () => input.click() }, 'Add yamls'),
+      h('button', { type: 'button', disabled: running, onclick: () => host('add', { place: 'mine' }) }, 'Add those I made here'),
+      view.ready ? h('button', { type: 'button', disabled: running, onclick: () => host('add', { place: 'players' }) }, 'Add those in Archipelago\u2019s Players folder') : null,
+      h('span', { class: 'muted small' }, 'or drop files on this page')),
+    view.slots.length ? hostSlots(view) : h('p', { class: 'muted' }, 'None yet. A corrected yaml with the same file name replaces the old one.'),
+    view.problem ? h('p', { class: 'warn' }, `Archipelago could not check them: ${view.problem}`) : null,
+    view.slots.length ? h('div', { class: 'row wrap' },
+      h('button', { type: 'button', class: 'primary', disabled: running || bad > 0 || view.checking || !view.ready, onclick: () => host('generate', { spoiler: H.spoiler }) }, running ? 'Generating\u2026' : 'Generate'),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: H.spoiler, onchange: (event) => { H.spoiler = event.target.checked; event.target.blur(); } }), 'With a spoiler log'),
+      h('span', { class: 'grow muted' }, view.checking ? 'Archipelago is reading them\u2026' : bad ? `${bad} need${bad === 1 ? 's' : ''} attention` : checked ? 'All good' : ''),
+      h('button', { type: 'button', class: 'link', disabled: running || view.checking, onclick: () => host('check') }, 'Check again'),
+      h('button', { type: 'button', class: 'link', disabled: running, onclick: () => { if (window.confirm('Take all yamls off this page? The files they came from stay.')) host('remove'); } }, 'Start over')) : null,
+    rules.length ? h('p', { class: 'muted small' }, `Rules of the room, from Archipelago\u2019s own settings: ${rules.map(([name, value]) => `${HOST_RULES[name]} ${value}${name === 'hint_cost' ? '%' : ''}`).join(', ')}. To change them, edit server_options in `, h('span', { class: 'mono' }, view.rules_file), ' before generating.') : null));
+  page.scrollTop = top;
 }
 
 // ---------------------------------------------------------------- games

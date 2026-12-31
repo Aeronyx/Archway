@@ -12,6 +12,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from archway import yamltext                                              # noqa: E402
+from archway.helper import Helper as Runner                               # noqa: E402
 from archway.hub import Hub                                               # noqa: E402
 from archway.tracker import Tracker, _fits, find_yaml, settled            # noqa: E402
 from tests import test_history                                            # noqa: E402
@@ -88,7 +89,7 @@ class Helper(Sandbox, unittest.IsolatedAsyncioTestCase):
             for process in processes:
                 await asyncio.to_thread(process.wait, 10)
         processes: list = []
-        hub.tracker.start = start
+        hub.tracker.helper.start = start
         self.addAsyncCleanup(end)
 
     async def shown(self, hub: Hub, state: str, slot: str = "Ann") -> dict:
@@ -122,7 +123,7 @@ class Helper(Sandbox, unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(sorted(made.namelist()), ["archway_tracker/__init__.py", "archway_tracker/archipelago.json"])
             with open(os.path.join(hub.tracker.folder, "Ann", "player.yaml"), encoding="utf-8") as handle:
                 self.assertEqual(yamltext.load(handle.read())["name"], "Ann")
-            process = hub.tracker._process
+            process = hub.tracker.helper.process
             await hub.tracker.stop()
             await asyncio.to_thread(process.wait, 10)                                         # and it leaves by itself
 
@@ -148,16 +149,16 @@ class Helper(Sandbox, unittest.IsolatedAsyncioTestCase):
     async def test_only_the_program_archway_started_is_listened_to(self) -> None:
         hub = self.hub(1)
         self.ready(hub, "stranger")
-        import archway.tracker as module
+        import archway.helper as module
         before, module.START_SECONDS = module.START_SECONDS, 1.5
         self.addCleanup(setattr, module, "START_SECONDS", before)
-        with self.assertRaises(module.TrackerProblem):
-            await hub.tracker._ensure()
+        with self.assertRaises(module.HelperProblem):
+            await hub.tracker.helper.ensure()
 
     def test_a_tracker_that_is_there_is_left_alone(self) -> None:
         launcher = self.file("ap", "ArchipelagoLauncher.exe")[1]
         there = self.file("ap", "custom_worlds", "tracker.apworld", content=b"theirs")[1]
-        tracker = Tracker(self.dir, launcher=lambda: launcher, changed=lambda _slot: None)
+        tracker = Tracker(self.dir, Runner(lambda: launcher), lambda _slot: None)
         tracker.install(self.file("new.apworld", content=b"newer")[1])
         with open(there, "rb") as handle:
             self.assertEqual(handle.read(), b"theirs")

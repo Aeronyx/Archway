@@ -23,7 +23,9 @@ from . import __version__, art, multidata, patches, room as roomlib, setup, stea
 from .apclient import DataPackage
 from .config import Config, ConfigError
 from .feed import FeedError, FeedService
+from .helper import Helper
 from .history import History
+from .host import Host
 from .httpd import EventStream, HttpError, HttpServer, Request, Response, json_response
 from .items import ItemBook, listing, settings
 from .launch import LaunchError, Launcher, expand, set_patch_server
@@ -74,7 +76,7 @@ class Hub:
         self.feed = FeedService(datapackage=self.datapackage, publish=self.publish,
                                 client_uuid=self._client_uuid(cache_dir), my_slots=config.slot_names,
                                 on_lost=lambda: self._spawn(self.room_check(find=False)), on_change=self._slot_changed)
-        self.tracker = Tracker(os.path.join(cache_dir, "tracker"), launcher=lambda: self.launcher.ap_launcher, changed=self._publish_checks)
+        self.tracker = Tracker(os.path.join(cache_dir, "tracker"), Helper(lambda: self.launcher.ap_launcher), self._publish_checks)
 
         self.room = {"state": "unknown", "detail": "", "checked_at": 0.0, "busy": False}
         self._room_lock = asyncio.Lock()
@@ -93,6 +95,7 @@ class Hub:
         self.sitelog: Optional[SiteLog] = None        # what every player found, for a room with a link
         self._site_lock = asyncio.Lock()
         self._library_lock = asyncio.Lock()
+        self.host = Host(os.path.join(os.path.dirname(config.path), "archway-host"), Helper(lambda: self.launcher.ap_launcher), self._publish_host, launcher=lambda: self.launcher.ap_launcher)
         self._setup: dict[str, Optional[dict]] = {}   # game id -> how far its setup checklist is
         self.art = art.Art(os.path.join(os.path.dirname(config.path), "archway-art"))
         self._art: dict[str, dict] = {}               # game id -> where its pictures are, see art.py
@@ -252,6 +255,48 @@ class Hub:
 
     def _publish_games(self) -> None:
         self.publish("games", {"games": [self.game_view(g) for g in self.config.games], "rooms": self.rooms_view()})
+
+    # ------------------------------------------------------------------ the Host page
+    def host_view(self) -> dict:
+        view = self.host.view()
+        own = {entry["profile"]["ap_games"][0]: name for name, entry in self.library.own.items()}
+        for slot in view["slots"]:
+            slot["own_world"] = own.get(slot["game"], "") if slot["missing"] else ""
+        room = self.config.room_by_seed(str(view["job"].get("seed", "")))
+        view["job"]["room"] = room["url"] if room else ""
+        return view
+
+    def _publish_host(self) -> None:
+        self.publish("host", {"host": self.host_view()})
+
+    async def host_add(self, body: dict) -> dict:
+        """Yamls dropped on the page, or all from a folder: "mine" are those made here, "players" Archipelago's."""
+        files, refused = [], []
+        for each in body.get("files") if isinstance(body.get("files"), list) else []:
+            if isinstance(each, dict):
+                files.append((str(each.get("name", "")), str(each.get("text", ""))))
+        folder = {"mine": self.yaml_folder, "players": os.path.join(self.ap_dir or "", "Players")}.get(str(body.get("place", "")))
+        if folder and os.path.isdir(folder):
+            for entry in sorted(os.scandir(folder), key=lambda each: each.name.lower()):
+                if entry.is_file() and entry.name.lower().endswith((".yaml", ".yml")):
+                    files.append((entry.name, await asyncio.to_thread(self._read_yaml, entry.path)))
+        for name, text in files:
+            try:
+                self.host.add(name, text)
+            except ValueError as exc:
+                refused.append(str(exc))
+            except OSError as exc:
+                raise HttpError(500, f"Could not save {name}: {exc}") from exc
+        if refused:
+            raise HttpError(400, " ".join(refused[:3]), "input")
+        if not files:
+            raise HttpError(409, "There are no yamls there.", "file")
+        return self._host_checked()
+
+    def _host_checked(self) -> dict:
+        if os.path.isfile(self.launcher.ap_launcher) and self.host.files():
+            self.host.check()
+        return self.host_view()
 
     # ------------------------------------------------------------------ the Checks page
     def _slot_changed(self, slot: str) -> None:
@@ -1001,7 +1046,7 @@ class Hub:
 
     def idle(self, seconds: float) -> bool:
         """True once the page has been closed for a while and nothing needs tidying up."""
-        if self.subscribers or self.launcher.busy:
+        if self.subscribers or self.launcher.busy or self.host.job["state"] == "running":
             return False
         if not self.had_subscriber:
             return time.monotonic() - self.last_subscriber_gone > max(seconds, 180)
@@ -1009,6 +1054,7 @@ class Hub:
 
     async def shutdown(self) -> None:
         await self.tracker.stop()
+        await self.host.shutdown()
         await self.feed.shutdown()
         self.launcher.shutdown()
         for task in list(self._tasks):
@@ -1068,7 +1114,7 @@ class Hub:
         told = settings(self.feed.told(slot)) or (sitelog.told.get(str(number), {}) if sitelog else {})
         seed = self.config.room.get("seed", "")
         if self._generated[0] != seed:
-            self._generated = (seed, await asyncio.to_thread(multidata.counts, os.path.join(self.ap_dir, "output"), seed))
+            self._generated = (seed, await asyncio.to_thread(lambda: multidata.counts(os.path.join(self.ap_dir, "output"), seed) or multidata.counts(os.path.join(self.host.folder, "output"), seed)))
         exact = {self.datapackage.item_name(game, item): many for item, many in self._generated[1].get(number, {}).items()} if names else {}
         known = self.items.game(game, told)
         rows = {row["name"]: row for row in listing(known, names, Counter(name for name, _flags in received), seen, exact)}
@@ -1324,6 +1370,40 @@ class Hub:
                 self._spawn(self._auto_feed(game["slot"]))        # the game logs this slot in anyway: make the log live
             return json_response({"started": True, "copied": copied, "plan": plan.as_dict()})
 
+        async def host_open(_request: Request) -> Response:
+            return json_response(self.host_view() if self.host.problem else self._host_checked())
+
+        async def host_add(request: Request) -> Response:
+            return json_response(await self.host_add(request.json()))
+
+        async def host_remove(request: Request) -> Response:
+            self.host.remove(str(request.json().get("file") or ""))
+            return json_response(self.host_view())
+
+        async def host_check(_request: Request) -> Response:
+            await self.host.helper.drop()                  # something may have been installed since
+            self.host.check(again=True)
+            return json_response(self.host_view())
+
+        async def host_generate(request: Request) -> Response:
+            view = self.host.view()
+            if not view["ready"]:
+                raise HttpError(409, "Generating needs Archipelago on this computer.", "setup")
+            if not view["slots"] or any(slot["problem"] for slot in view["slots"]):
+                raise HttpError(409, "Fix the yamls first." if view["slots"] else "Add the yamls first.", "yaml")
+            self.host.generate(bool(request.json().get("spoiler", True)))
+            return json_response(self.host_view())
+
+        async def host_stop(_request: Request) -> Response:
+            await self.host.stop()
+            return json_response(self.host_view())
+
+        async def host_folder(_request: Request) -> Response:
+            folder = os.path.join(self.host.folder, "output")
+            os.makedirs(folder, exist_ok=True)
+            await asyncio.to_thread(system.open_folder, folder)
+            return json_response({"path": folder})
+
         async def checks_open(request: Request) -> Response:
             body = request.json()
             return json_response(await self.checks_open(str(body.get("slot", "")), bool(body.get("again"))))
@@ -1382,6 +1462,7 @@ class Hub:
             if not own:
                 raise HttpError(409, "Get the game first.", "setup")
             path = await self.library_do(self.library.install, own, self.ap_dir, bool(body.get("replace")))
+            await self.host.worlds_changed()
             self._spawn(self.refresh_setup())
             return json_response({"path": path})
 
@@ -1559,6 +1640,13 @@ class Hub:
         server.add("POST", r"/api/games/([a-z0-9\-]+)/play", game_play)
         server.add("GET", r"/api/games/([a-z0-9\-]+)/art/(cover|hero)", game_art)
         server.add("POST", r"/api/games/([a-z0-9\-]+)/art", game_art_set)
+        server.add("GET", "/api/host", host_open)
+        server.add("POST", "/api/host/add", host_add)
+        server.add("POST", "/api/host/remove", host_remove)
+        server.add("POST", "/api/host/check", host_check)
+        server.add("POST", "/api/host/generate", host_generate)
+        server.add("POST", "/api/host/stop", host_stop)
+        server.add("POST", "/api/host/folder", host_folder)
         server.add("POST", "/api/checks", checks_open)
         server.add("POST", "/api/checks/setup", checks_setup)
         server.add("POST", "/api/checks/restart", checks_restart)

@@ -278,6 +278,14 @@ a.button:hover { background: var(--raised); }
 .guide pre { overflow: auto; background: var(--side); padding: 8px; }
 .guide h3 { font-size: 13px; margin: 14px 0 4px; }
 
+/* ------------------------------------------------------------------ host */
+#page-host.over { outline: 2px dashed var(--accent); outline-offset: -6px; }
+#page-host .note { margin: 12px 0; }
+#page-host .note p { white-space: pre-line; overflow-wrap: anywhere; }
+#page-host .note .row { margin: 8px 0 0; }
+#page-host pre, .items pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow: auto; }
+#page-host td { overflow-wrap: anywhere; }
+
 /* a narrow window: the side shrinks to its pictures */
 @media (max-width: 640px) {
   #side { width: 84px; }

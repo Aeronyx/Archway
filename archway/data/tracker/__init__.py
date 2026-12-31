@@ -1,8 +1,8 @@
-"""Runs inside Archipelago, for Archway: which checks a slot can reach now.
+"""Runs inside Archipelago, for Archway: which checks a slot can reach now, and what is wrong with a yaml.
 
     ArchipelagoLauncher.exe "Archway Tracker" -- <port> <key>
 
-The work is done by Universal Tracker (https://github.com/FarisTheAncient/Archipelago), a world of its own that has
+The checks are the work of Universal Tracker (https://github.com/FarisTheAncient/Archipelago), a world of its own that has
 to be installed too: it rebuilds the slot's game from its yaml and slot data, and asks the game's own logic.
 This file only drives it without a window. It connects to Archway on this computer, proves it was started by it
 with the key, and answers one JSON line per question. When Archway goes away the connection closes, and it exits.
@@ -72,6 +72,44 @@ def _update(ask):
             "unknown": len(set(ask["missing"]) - set(regions))}
 
 
+def _check(ask):
+    """Read each yaml the way the generator does: what each slot in it is, or why it would be refused."""
+    import Generate
+    import Utils
+    from collections import Counter
+    from worlds.AutoWorld import AutoWorldRegister
+    counter, files, number = Counter(), [], 0
+    sys.argv = sys.argv[:1]                                          # the generator reads its own arguments there
+    plando = Generate.mystery_argparse().plando
+    for text in ask["yamls"]:
+        slots = []
+        try:
+            documents = [each for each in Utils.parse_yamls(text) if each is not None]
+        except Exception as exc:
+            files.append([{"name": "", "game": "", "problem": str(exc)[:600]}])
+            continue
+        for document in documents:
+            number += 1
+            slot = {"name": str(document.get("name", "")) if isinstance(document, dict) else "", "game": "", "problem": ""}
+            try:
+                rolled = Generate.roll_settings(document, plando)
+                slot["game"] = str(rolled.game)
+                slot["name"] = Generate.handle_name(str(rolled.name), number, counter)
+            except Exception as exc:
+                game = document.get("game", "") if isinstance(document, dict) else ""
+                slot["game"] = game if isinstance(game, str) else ""
+                causes = [exc]
+                while causes[-1].__cause__ is not None:
+                    causes.append(causes[-1].__cause__)
+                slot["problem"] = " ".join(str(each).strip("'\"") for each in causes)[:900]
+            world = AutoWorldRegister.world_types.get(slot["game"])
+            slot["version"] = world.world_version.as_simple_string() if world else ""
+            slot["missing"] = bool(slot["game"]) and world is None
+            slots.append(slot)
+        files.append(slots)
+    return {"files": files, "archipelago": Utils.__version__}
+
+
 def run(*args):
     port, key = int(args[0]), args[1]
     if sys.stdout is None or sys.stderr is None:                    # a program without a console has neither
@@ -90,6 +128,8 @@ def run(*args):
             try:
                 if ask["do"] == "start":
                     answer = _start(ask)
+                elif ask["do"] == "check":
+                    answer = _check(ask)
                 elif ask["do"] == "update":
                     answer = _update(ask)
                 else:
