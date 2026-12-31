@@ -47,6 +47,7 @@ class FeedService:
         self._recent: deque = deque(maxlen=64)       # (fingerprint, session, time) to drop cross-session duplicates
         self.hints: dict[str, list] = {}             # slot name -> hints
         self.items: dict[str, dict] = {}             # slot name -> {"count", "recent"}
+        self.points: dict[str, dict] = {}            # slot name -> hint points and their price, as last told
         self.history: Optional[History] = None
         self._saving: Optional[asyncio.TimerHandle] = None
         self.wanted = False
@@ -84,7 +85,7 @@ class FeedService:
         await self.disconnect()
         self.entries.clear()
         self._recent.clear()
-        self.hints, self.items = {}, {}
+        self.hints, self.items, self.points = {}, {}, {}
         self.history = None
 
     # ------------------------------------------------------------------ history
@@ -148,6 +149,7 @@ class FeedService:
         return {n for n in numbers if n is not None}
 
     def _on_event(self, session: ApSession, kind: str, payload: dict) -> None:
+        self._note_points(session)
         if kind in ("state", "info"):
             self._publish_state()
         elif kind == "connected":
@@ -174,9 +176,20 @@ class FeedService:
             self.publish("toast", {"level": "warn", "text": payload.get("text", "")})
 
     def _on_side_event(self, session: ApSession, kind: str, payload: dict) -> None:
-        """Short-lived sessions only contribute what the server prints."""
+        """Short-lived sessions only contribute what the server prints, and the slot's hint points."""
+        if self._note_points(session):
+            self._publish_state()
         if kind == "print":
             self._add_entry(session, payload)
+
+    def _note_points(self, session: ApSession) -> bool:
+        if session.state != "connected" or session.hint_points is None:
+            return False
+        now = {"points": session.hint_points, "cost": session.hint_cost,
+               "per_check": session.room_info.get("location_check_points")}
+        changed = self.points.get(session.slot_name) != now
+        self.points[session.slot_name] = now
+        return changed
 
     def _add_entry(self, session: ApSession, payload: dict) -> None:
         now = time.monotonic()
@@ -253,6 +266,21 @@ class FeedService:
                 return self.datapackage.item_names(session.game_of(number))
         return []
 
+    def who(self, slot_name: str) -> tuple[int, str]:
+        """Number and game of a slot, (0, "") until a session knows the room."""
+        for session in self.sessions.values():
+            number = session.slot_number(slot_name)
+            if number is not None:
+                return number, session.game_of(number)
+        return 0, ""
+
+    def received(self, slot_name: str) -> list[tuple[str, int]]:
+        """Name and flags of everything a slot received, if it has a session."""
+        session = self.sessions.get(slot_name)
+        if not session or not session.slot:
+            return []
+        return [(session.item_name(int(item.get("item", 0)), session.slot), int(item.get("flags", 0))) for item in session.items]
+
     # ------------------------------------------------------------------ what the page sees
     def view(self) -> dict:
         slots = []
@@ -271,7 +299,7 @@ class FeedService:
             state = "connecting"
         else:
             state = "failed"
-        return {"state": state, "primary": self.primary, "slots": slots}
+        return {"state": state, "primary": self.primary, "slots": slots, "points": self.points}
 
     def _publish_state(self) -> None:
         self.publish("feed", {"feed": self.view()})

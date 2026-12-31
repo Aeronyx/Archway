@@ -15,6 +15,7 @@ import sys
 import time
 import uuid
 import zlib
+from collections import Counter
 from typing import Any, Optional
 
 from . import __version__, art, patches, room as roomlib, setup, steam, system, update, yamls
@@ -23,6 +24,7 @@ from .config import Config, ConfigError
 from .feed import FeedError, FeedService
 from .history import History
 from .httpd import EventStream, HttpError, HttpServer, Request, Response, json_response
+from .items import ItemBook, listing
 from .launch import LaunchError, Launcher, expand, set_patch_server
 from .profiles import Profiles
 from .sitelog import SiteLog
@@ -79,6 +81,7 @@ class Hub:
         self._stranger = ""                           # last address refused as another multiworld's
         self._clients: Optional[list[str]] = None
         self._book: Optional[yamls.OptionBook] = None # the options for the yaml maker, read when first needed
+        self.items = ItemBook()
         self.sitelog: Optional[SiteLog] = None        # what every player found, for a room with a link
         self._site_lock = asyncio.Lock()
         self._setup: dict[str, Optional[dict]] = {}   # game id -> how far its setup checklist is
@@ -846,6 +849,32 @@ class Hub:
             raise HttpError(409, f"Could not send: {exc}", "feed") from exc
         return {"sent": how}
 
+    def item_list(self, slot: str) -> dict:
+        """The items of a slot's game, how important they are and how many it has. Asks nobody."""
+        sitelog = self.sitelog
+        mine = next((game for game in self.config.games if game["slot"] == slot), None)
+        if not mine:
+            raise HttpError(400, "That is not one of your slots.", "input")
+        number, game = self.feed.who(slot)
+        if not number and sitelog:
+            number, game = sitelog.number(slot), sitelog.game_of(slot)
+        if not game:
+            fixed = (self.profiles.all.get(mine["profile"]) or {}).get("ap_games") or []
+            game = fixed[0] if len(fixed) == 1 else mine["ap_game"]
+        # Both sources only ever grow, so the longer one is the newer one.
+        received = max(self.feed.received(slot), sitelog.received(slot) if sitelog else [], key=len)
+        hints = [hint for hint in self.feed.hints.get(slot, []) if (hint["receiving"] == number if number else hint["receiving_name"] == slot)]
+        seen: dict[str, int] = {}
+        for name, flags in [*received, *((hint["item"], hint["flags"]) for hint in hints)]:
+            seen[name] = seen.get(name, 0) | flags
+        names = self.feed.item_names(slot) or (sitelog.item_names(game) if sitelog else [])
+        known = self.items.game(game)
+        rows = {row["name"]: row for row in listing(known, names, Counter(name for name, _flags in received), seen)}
+        for hint in hints:
+            if not hint["found"] and hint["item"] in rows:
+                rows[hint["item"]]["hints"].append({key: hint[key] for key in ("finding_name", "location", "entrance")})
+        return {"slot": slot, "game": game, "known": bool(known), "items": list(rows.values())}
+
     # ------------------------------------------------------------------ routes
     def register(self, server: HttpServer) -> None:
         def game_or_404(request: Request) -> dict:
@@ -1157,6 +1186,9 @@ class Hub:
         async def item_names(request: Request) -> Response:
             return json_response({"items": self.feed.item_names(request.query.get("slot", ""))})
 
+        async def item_list(request: Request) -> Response:
+            return json_response(self.item_list(request.query.get("slot", "")))
+
         async def settings_set(request: Request) -> Response:
             body = request.json()
             if isinstance(body.get("feed"), dict):
@@ -1233,6 +1265,7 @@ class Hub:
         server.add("POST", "/api/feed/say", feed_say)
         server.add("POST", "/api/hints/request", hint_request)
         server.add("GET", "/api/items", item_names)
+        server.add("GET", "/api/items/list", item_list)
         server.add("GET", "/api/history", history_all)
         server.add("GET", "/api/log", site_log)
         server.add("POST", "/api/log/refresh", site_refresh)

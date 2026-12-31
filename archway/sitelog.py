@@ -122,6 +122,20 @@ class SiteLog:
                         "entrance": str(entrance or ""), "found": bool(found), "flags": int(flags), "status": int(hint[7]) if len(hint) > 7 else 0})
         return out
 
+    def game_of(self, slot_name: str) -> str:
+        number = self.number(slot_name)
+        return self.players[number - 1][1] if number else ""
+
+    def item_names(self, game: str) -> list[str]:
+        return self.datapackage.item_names(game) if self.datapackage.has(game, self.checksums.get(game, "")) else []
+
+    def received(self, slot_name: str) -> list[tuple[str, int]]:
+        """Name and flags of everything a slot received."""
+        game = self.game_of(slot_name)
+        self.item_names(game)                         # names from disk, for when the site is out of reach
+        return [(self.datapackage.item_name(game, item), flags)
+                for item, _location, _finder, flags in self.items.get(str(self.number(slot_name)), [])]
+
     def _seen(self, slot: str) -> list[tuple[float, bool]]:
         """For each item of a slot, in order: when it was first seen (0 = already there at the first look), and
         whether that is only a "by"."""

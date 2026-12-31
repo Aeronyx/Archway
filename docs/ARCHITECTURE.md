@@ -7,7 +7,7 @@ How the launcher in `archway/` is put together, what each part relies on, and ho
 **Its job is to set a game up the first time and to make starting it easy.** It works beside Archipelago's clients, PopTracker and the website and does not replace what they already do well. A feature that serves neither setting up nor starting needs a good reason to be here.
 
 - **A page per game**: what the game still needs, with links and buttons; once that is there, Play. Play checks the room, finds it again if it moved or fell asleep, opens the tracker if wanted, starts a controller bridge if chosen, and starts the game and its client with the address filled in.
-- **Archipelago**: the text client. Log and Hints, in the words, order and colours of Archipelago's own client. The log also holds what was found while nobody was connected.
+- **Archipelago**: the text client. Log, Items and Hints, in the words, order and colours of Archipelago's own client. The log also holds what was found while nobody was connected.
 - **Yamls**: the yaml maker.
 - **Settings**: the room link and shared tools.
 
@@ -68,6 +68,7 @@ Starting inside Archipelago takes about three seconds before Archway's own code 
 | `tls.py` | Where trusted certificate roots come from, with a fallback (see "Certificates") |
 | `room.py` | Probe an address without logging in; ask the web host for the port; wake a sleeping room; parse what a player may type |
 | `apclient.py` | A text-only Archipelago session: login, data package cache, messages with ids turned into names, received items, hint lists |
+| `items.py` | Which items a game has, how important they are and how many are missing |
 | `feed.py` | The sessions behind the Feed and Hints pages; short-lived sessions for commands of other slots |
 | `profiles.py`, `data/profiles/*.json` | Game profiles |
 | `mods.py` | Games whose mods are in Thunderstore Mod Manager or r2modman: finding the mods, and the command that starts the game with them |
@@ -126,6 +127,14 @@ One session logs in as one of the player's slots with the `TextOnly` tag and `it
 - the list of items that slot has received, with sender and location;
 - the hint lists of **all** the player's slots, read from the server's data storage (`_read_hints_<team>_<slot>`) and kept current with `SetNotify`;
 - that slot's hint points, and the cost of a hint computed the way the server does.
+
+**The Items page** needs to know which items matter before anybody has found or hinted one, and the server does not tell. `data/items.json` has it for about a hundred games, made by `tools/build_items.py <copy of Archipelago>`: each game is generated alone up to 27 times, with its default yaml and with random options. Per item it keeps
+
+- its flags (progression, useful, trap);
+- the fewest and the most copies seen. Fewest 0 means the item depends on the yaml, which nobody tells a client, so the page lists it apart;
+- its weight: the percentage of checks that the world's own logic keeps out of reach without that item, and whether the goal is. The page calls an item most important if the goal or 2% of the checks hang on it.
+
+What a slot has comes from its session or from the site's tracker, whichever has more (`hub.item_list`), so the page needs no connection. Hint points do: `feed.points` keeps the last ones told, also by a short-lived session. Asking for an item that is not in the world costs nothing.
 
 `!hint` must come from the slot that owns the item. For a slot without an open session, `FeedService.say` logs that slot in for a few seconds, sends the command, lets the answer arrive, and logs out. Setting `"feed": {"slots": "all"}` keeps one session per slot instead; duplicates of the same broadcast are dropped.
 
