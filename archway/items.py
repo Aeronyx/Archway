@@ -40,6 +40,12 @@ class ItemBook:
         amounts = [amount(rule, told or {}) for rule in game.get("rules", [])]
         return {item: [row[0], *(amounts[row[5]] if told and len(row) > 5 else row[1:3]), *row[3:5]] for item, row in game.get("items", {}).items()}
 
+    def groups(self, name: str) -> dict[str, str]:
+        """{item: its group}, in the order the groups are shown. Empty for a game that has none."""
+        game = self._game(name)
+        names = list(game.get("items", {}))
+        return {names[number]: title for title, numbers in game.get("groups", {}).items() for number in numbers}
+
     def wanted(self, name: str) -> set[str]:
         """The settings the game's rules ask for."""
         found, open_rules = set(), list(self._game(name).get("rules", []))

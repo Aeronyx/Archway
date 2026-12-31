@@ -71,11 +71,11 @@ if (query.get('t')) {
 }
 
 const S = {
-  state: null, page: 'game', game: '', setupOpen: '', setups: {}, setupAsk: {}, busy: {}, dirty: {},
+  state: null, page: 'game', adding: false, inWorld: true, who: null, me: '', looking: '', game: '', setupOpen: '', setups: {}, setupAsk: {}, busy: {}, dirty: {},
   players: null, picked: new Set(), playersAsked: false, rawConfig: null, menuAnchor: null, roomNote: null,
   tab: 'log', slot: '', feedState: '', entries: [], unread: 0, allHistory: false, log: null, limit: 500, newSince: 0, onlyMine: false, older: false,
   hintSort: ['status', true], showFound: false, updating: false,
-  items: null, itemFind: '', itemsAll: false, itemsOpen: {}, spend: '', noSide: localStorage.getItem('archway-side') === 'off',
+  items: null, itemFind: '', itemsOpen: {}, spend: '', noSide: localStorage.getItem('archway-side') === 'off',
 };
 const $ = (id) => document.getElementById(id);
 
@@ -213,7 +213,7 @@ function handle(message) {
   const st = S.state;
   if (message.type === 'hello') {
     if (S.state && S.state.room.id !== message.state.room.id) {      // another room: nothing carries over
-      Object.assign(S, { game: '', setups: {}, players: null, picked: new Set(), playersAsked: false, unread: 0, slot: '', items: null, itemFind: '', log: null, newSince: 0 });
+      Object.assign(S, { game: '', setups: {}, players: null, who: null, adding: false, picked: new Set(), playersAsked: false, unread: 0, slot: '', items: null, itemFind: '', log: null, newSince: 0 });
     }
     S.state = message.state;
     S.entries = message.state.entries || [];
@@ -224,7 +224,7 @@ function handle(message) {
   }
   if (!st) return;
   switch (message.type) {
-    case 'room': st.room = message.room; st.rooms = message.rooms; renderRoom(); if (['add', 'game'].includes(S.page)) renderPage(); break;
+    case 'room': st.room = message.room; st.rooms = message.rooms; renderRoom(); renderSide(); if (['add', 'game', 'worlds'].includes(S.page)) renderPage(); break;
     case 'games':
       st.games = message.games; st.rooms = message.rooms;
       if (S.page === 'game' && !st.games.length) show('add'); else renderNews();
@@ -266,8 +266,9 @@ function handle(message) {
 }
 
 // ---------------------------------------------------------------- pages
+// The side has two levels: the multiworlds, and inside one its games and its Archipelago page.
 // A game's page sets it up and starts it. The Archipelago page is the text client: Log, Items and Hints.
-const PAGES = ['game', 'add', 'archipelago', 'yamls', 'settings'];
+const PAGES = ['worlds', 'game', 'add', 'archipelago', 'yamls', 'settings'];
 
 function currentGame() {
   const { games } = S.state;
@@ -278,7 +279,10 @@ const viewing = (tab) => S.page === 'archipelago' && S.tab === tab;
 
 function show(page, options) {
   if (page === 'game' && !S.state.games.length) page = 'add';
+  if (page === 'worlds' && !S.state.rooms.length) page = 'add';
+  S.adding = page === 'add' && (!S.state.rooms.length || S.adding);
   Object.assign(S, { page, setupOpen: '' }, options);
+  if (['worlds', 'game', 'add', 'archipelago'].includes(page)) S.inWorld = page !== 'worlds' && !S.adding;
   closeMenu();
   for (const name of PAGES) $('page-' + name).hidden = name !== page;
   if (page === 'yamls' && !Y.edit) loadYamls();
@@ -299,7 +303,7 @@ function toggleSide() {
 }
 
 function renderPage() {
-  const render = { game: renderGame, add: renderAdd, archipelago: renderArchipelago, settings: renderSettings }[S.page];
+  const render = { worlds: renderWorlds, game: renderGame, add: renderAdd, archipelago: renderArchipelago, settings: renderSettings }[S.page];
   if (render) render();
   showSide();
 }
@@ -378,18 +382,88 @@ function renderSide() {
   const item = (page, on, options, ...kids) => h('button', { type: 'button', class: 'item' + (on ? ' on' : ''), 'aria-current': on ? 'page' : null,
     onclick: () => show(page, options) }, kids);
   const fresh = st.site.new || S.unread;
+  const here = st.rooms.find((room) => room.active);
+  $('room').hidden = !S.inWorld;
+  fill($('world'), S.inWorld ? [
+    h('button', { type: 'button', class: 'back', onclick: () => show('worlds') }, h('span', { 'aria-hidden': 'true' }, '\u2039'), h('span', { class: 'word' }, 'Multiworlds')),
+    here ? h('div', { class: 'title' }, h('b', { title: here.label }, here.label), worldMenu(here)) : null] : h('div', { class: 'title' }, h('b', {}, 'Multiworlds')));
   fill($('nav'),
-    st.games.map((other) => {
+    S.inWorld ? st.games.map((other) => {
       const [text, colour] = sideLine(other);
       return item('game', S.page === 'game' && other === game, { game: other.id }, tile(other, 'small'),
         h('span', { class: 'who' }, h('span', { class: 'name' }, other.name), h('span', { class: `line2 ${colour}` }, text)));
-    }),
-    item('add', S.page === 'add', null, h('span', { class: 'tile small empty', 'aria-hidden': 'true' }, '+'), h('span', { class: 'who' }, 'Add a game')),
+    }) : [
+      st.rooms.map((room) => h('button', { type: 'button', class: 'item', onclick: () => openWorld(room) }, stack(room, 'side'),
+        h('span', { class: 'who' }, h('span', { class: 'name' }, room.label), worldLine(room)))),
+      item('add', S.page === 'add', { adding: true, inWorld: false }, h('span', { class: 'tile small empty', 'aria-hidden': 'true' }, '+'), h('span', { class: 'who' }, 'Add a multiworld'))],
     h('span', { class: 'grow' }),
     st.update.state === 'ready' ? h('button', { type: 'button', class: 'item update', onclick: updateNow }, `Update to ${st.update.version}`) : null,
-    item('archipelago', S.page === 'archipelago', null, 'Archipelago', fresh ? h('span', { class: 'count' }, fresh > 99 ? '99+' : fresh) : null),
+    S.inWorld ? item('archipelago', S.page === 'archipelago', null, 'Archipelago', fresh ? h('span', { class: 'count' }, fresh > 99 ? '99+' : fresh) : null) : null,
     item('yamls', S.page === 'yamls', null, 'Yamls'),
     item('settings', S.page === 'settings', null, 'Settings'));
+}
+
+// ---------------------------------------------------------------- multiworlds
+function worldLine(room) {
+  const running = room.games.filter((game) => game.running);
+  const count = room.games.length;
+  return h('span', { class: 'line2' + (running.length ? ' good' : '') }, running.length ? `${running.map((game) => game.name).join(', ')} running` : count ? `${count} game${count === 1 ? '' : 's'}` : 'Pick your player');
+}
+
+const stack = (room, place) => h('span', { class: 'stack' }, room.games.slice(0, 3).map((game) => tile(game, `small ${place}`)),
+  room.games.length ? null : h('span', { class: 'tile small empty', 'aria-hidden': 'true' }, '?'));
+
+const worldMenu = (room) => h('button', { class: 'more', type: 'button', 'aria-label': `More for ${room.label}`, onclick: (event) => openMenu(event.currentTarget, [
+  ['Rename', () => renameWorld(room)],
+  ['Change my games', () => openWorld(room, 'add')],
+  room.url ? ['Open room page', () => openLink(room.url)] : null,
+  ['Remove', () => removeWorld(room)],
+]) }, '\u22ef');
+
+async function openWorld(room, page = 'game') {
+  if (S.state.room.id !== room.id) {
+    if (!await attempt(() => api('POST', `/api/rooms/${room.id}/open`))) return;
+    await freshState();
+  }
+  S.adding = false;
+  show(page);
+}
+
+// The page may not have been told yet of what was just done.
+async function freshState() {
+  const state = await attempt(() => api('GET', '/api/state'));
+  if (state) handle({ type: 'hello', state });
+}
+
+function renameWorld(room) {
+  const dialog = $('dialog');
+  const input = h('input', { type: 'text', value: room.name, placeholder: room.label, 'aria-label': 'Name', maxlength: '60', spellcheck: 'false' });
+  fill(dialog, h('form', { onsubmit: async (event) => {
+    event.preventDefault();
+    if (await attempt(() => api('POST', `/api/rooms/${room.id}/name`, { name: input.value }))) dialog.close();
+  } },
+  h('h1', {}, 'Name this multiworld'), input,
+  h('div', { class: 'buttons' }, h('span', { class: 'grow' }), h('button', { type: 'button', onclick: closeDialog }, 'Cancel'), h('button', { class: 'primary', type: 'submit' }, 'Save'))));
+  dialog.showModal();
+  input.select();
+}
+
+async function removeWorld(room) {
+  if (!window.confirm(`Remove ${room.label} from Archway? Nothing on disk is deleted.`)) return;
+  if (!await attempt(() => api('POST', `/api/rooms/${room.id}/remove`), 'Removed')) return;
+  S.page = 'worlds';
+  await freshState();
+}
+
+function renderWorlds() {
+  const page = draw('worlds', renderWorlds);
+  if (!page || S.page !== 'worlds') return;
+  refill(page, 'worlds', h('header', { class: 'head low' }, h('div', { class: 'who' }, h('h1', {}, 'Multiworlds')),
+    h('button', { class: 'primary', type: 'button', onclick: () => show('add', { adding: true, inWorld: false }) }, 'Add a multiworld')),
+  h('div', { class: 'scroll' }, h('ul', { class: 'worlds' }, S.state.rooms.map((room) => h('li', {},
+    h('button', { type: 'button', class: 'open', onclick: () => openWorld(room) }, stack(room, 'list'),
+      h('span', { class: 'who' }, h('b', {}, room.label), h('span', { class: 'muted' }, [...new Set(room.games.map((game) => game.slot))].join(', ')), worldLine(room))),
+    worldMenu(room))))));
 }
 
 // ---------------------------------------------------------------- updates
@@ -605,15 +679,7 @@ function roomDialog(message) {
     }
   };
   const anyway = h('button', { type: 'button', hidden: true, onclick: () => save({ force: true }) }, 'Save anyway');
-  const asNew = h('button', { type: 'button', hidden: true, onclick: () => save({ as_new: true }) }, 'Add as new room');
-  const others = S.state.rooms.filter((other) => other.url || other.address);
-  const open = async (other) => {
-    if (await attempt(() => api('POST', `/api/rooms/${other.id}/open`))) { dialog.close(); show('game'); }
-  };
-  const remove = async (other) => {
-    if (!window.confirm(`Remove the room of ${other.label} from Archway? Nothing on disk is deleted.`)) return;
-    if (await attempt(() => api('POST', `/api/rooms/${other.id}/remove`), 'Removed')) dialog.close();
-  };
+  const asNew = h('button', { type: 'button', hidden: true, onclick: () => save({ as_new: true }) }, 'Add as new multiworld');
   const row = h('div', { class: 'buttons' },
     room.address || room.url ? h('button', { type: 'button', onclick: check }, room.state === 'asleep' ? 'Wake' : 'Check') : null,
     h('span', { class: 'grow' }),
@@ -621,11 +687,7 @@ function roomDialog(message) {
     h('button', { class: 'primary', type: 'submit' }, 'Save'));
   buttons = [...row.querySelectorAll('button')];
   fill(dialog, h('form', { onsubmit: (event) => { event.preventDefault(); save({}); } },
-    h('h1', {}, 'Rooms'),
-    others.length ? h('table', {}, h('tbody', {}, others.map((other) => h('tr', {},
-      h('td', {}, other.label), h('td', { class: 'muted mono' }, other.address),
-      h('td', { class: 'tight' }, other.active ? h('span', { class: 'muted' }, 'Open') : h('button', { type: 'button', onclick: () => open(other) }, 'Switch')),
-      h('td', { class: 'tight' }, h('button', { type: 'button', onclick: () => remove(other) }, 'Remove')))))) : null,
+    h('h1', {}, 'Room'),
     input,
     room.url ? h('div', { class: 'muted mono' }, room.url) : null,
     note, row));
@@ -711,7 +773,7 @@ async function stepsDialog(game) {
   dialog.showModal();
 }
 
-// ---------------------------------------------------------------- adding slots
+// ---------------------------------------------------------------- adding a multiworld
 function profileSelect(chosen) {
   return h('select', { value: chosen || 'ap_component', 'aria-label': 'Profile' },
     S.state.profiles.map((profile) => h('option', { value: profile.id }, profile.name)));
@@ -733,36 +795,59 @@ async function addSlot(profile, slot) {
 async function loadPlayers() {
   S.playersAsked = true;
   const result = await attempt(() => api('POST', '/api/room/players'));
-  if (result) S.players = result.players;
+  if (result) Object.assign(S, { players: result.players, me: result.me });
   renderPage();
 }
 
-// The room's slots with a box each: tick your own, add them together. A game Archway has no
-// profile for also gets a choice of how it starts.
+// First who the player is, which brings all games of that person; then those slots with a box each.
+// A game Archway has no profile for also gets a choice of how it starts.
+function choosePlayer() {
+  const people = new Map();
+  for (const player of S.players) people.set(player.player, [...(people.get(player.player) || []), player]);
+  const names = [...people.keys()].sort((a, b) => (b === S.me) - (a === S.me) || a.localeCompare(b));
+  const pick = (who) => {
+    S.who = who;
+    S.picked = new Set((people.get(who) || []).map((player) => player.slot));
+    renderPage();
+  };
+  return [h('div', { class: 'people' }, names.map((name) => h('button', { type: 'button', class: 'person', onclick: () => pick(name) },
+    h('b', { class: 'p-player' }, name, name === S.me ? h('span', { class: 'count' }, 'you, last time') : null),
+    h('span', { class: 'muted' }, people.get(name).map((player) => player.game).join(', '))))),
+  h('div', {}, h('button', { type: 'button', class: 'link', onclick: () => pick('') }, 'Pick single slots instead'))];
+}
+
 function playersTable() {
   if (!S.players) return null;
   const mine = mySlots();
-  const rows = S.players.map((player) => {
+  if (S.who === null && !mine.length) return choosePlayer();
+  const rows = S.players.filter((player) => !S.who || player.player === S.who).map((player) => {
     const added = mine.includes(player.slot);
     const box = h('input', { type: 'checkbox', checked: added || S.picked.has(player.slot), disabled: added, 'aria-label': player.slot,
-      onchange: (event) => { S.picked[event.target.checked ? 'add' : 'delete'](player.slot); } });
+      onchange: (event) => { S.picked[event.target.checked ? 'add' : 'delete'](player.slot); count(); } });
     const select = added || player.known ? null : profileSelect(player.profile);
     return { player, added, box, select };
   });
   const add = async () => {
     const slots = rows.filter((row) => !row.added && row.box.checked)
       .map((row) => ({ slot: row.player.slot, game: row.player.game, profile: row.select ? row.select.value : row.player.profile }));
-    if (!slots.length) { say('Tick your slots first', true); return; }
-    const result = await attempt(() => api('POST', '/api/games/pick', { slots }));
+    const result = await attempt(() => api('POST', '/api/games/pick', { slots, player: S.who || '' }));
     if (!result) return;
     S.picked.clear();
     document.activeElement.blur();
     openAdded(result.added[0]);
   };
+  const button = h('button', { class: 'primary', type: 'button', onclick: add });
+  const count = () => {
+    const many = rows.filter((row) => !row.added && row.box.checked).length;
+    button.textContent = many ? `Add ${many} game${many === 1 ? '' : 's'}` : 'Tick your games';
+    button.disabled = !many;
+  };
+  count();
   return [h('table', {}, h('tbody', {}, rows.map((row) => h('tr', {},
     h('td', {}, h('label', { class: 'check' }, row.box, h('span', { class: 'p-player' }, row.player.slot))),
     h('td', { class: 'muted' }, row.player.game), h('td', { class: 'tight' }, row.select))))),
-  rows.some((row) => !row.added) ? h('div', {}, h('button', { class: 'primary', type: 'button', onclick: add }, 'Add my slots')) : null];
+  h('div', { class: 'row' }, rows.some((row) => !row.added) ? button : null,
+    mine.length ? null : h('button', { type: 'button', onclick: () => { S.who = null; S.picked.clear(); renderPage(); } }, 'Back'))];
 }
 
 function addByName() {
@@ -779,26 +864,37 @@ function addByName() {
   profile, h('button', { type: 'submit' }, 'Add'));
 }
 
-// Also the first page a new player sees: the room link, then the room's slots to choose from.
+// Also the first page a new player sees: the room link, then who they are in that room.
 function renderAdd() {
   const page = draw('add', renderAdd);
   if (!page) return;
   if (S.page !== 'add') return;
-  const { room } = S.state;
-  if (room.url && !S.players && !S.playersAsked) loadPlayers();
-  const known = room.url || room.address;
-  refill(page, 'add', h('header', { class: 'head low' }, h('div', { class: 'who' }, h('h1', {}, known ? 'Add a game' : 'Welcome to Archway'),
-    h('div', { class: 'slot' }, !known ? 'Paste the room link your host sent you.' : S.players ? 'Tick the slots that are yours.' : 'Type your slot name, as it is in your yaml.'))),
-  h('div', { class: 'scroll' }, h('div', { class: 'start' },
-    room.url ? null : h('form', { onsubmit: async (event) => {
-      event.preventDefault();
-      const input = event.target.elements.link;
-      input.blur();
-      await attempt(() => api('POST', '/api/room/set', { text: input.value }), 'Room saved');
-    } },
-    h('input', { type: 'text', name: 'link', class: 'grow', placeholder: 'Room link, port or address', 'aria-label': 'Room link, port or address', spellcheck: 'false' }),
-    h('button', { class: 'primary', type: 'submit', disabled: room.busy }, room.busy ? 'Looking\u2026' : 'Find')),
-    known ? [playersTable(), S.players ? h('div', { class: 'muted' }, 'Or add one by its name') : null, addByName()] : null)));
+  const { room, rooms } = S.state;
+  const known = !S.adding && (room.url || room.address);
+  if (known && room.url && !S.players && !S.playersAsked) loadPlayers();
+  const [title, line] = !known ? [rooms.length ? 'Add a multiworld' : 'Welcome to Archway', 'Paste the room link your host sent you.']
+    : S.state.games.length ? ['Change my games', room.url ? 'Tick the slots that are yours too.' : 'Type the slot name, as it is in your yaml.']
+      : !S.players ? ['Your games', room.url ? 'Reading the room page\u2026' : 'Type your slot name, as it is in your yaml.']
+        : S.who === null ? ['Which player are you?', 'All of that player\u2019s games are added.'] : [S.who || 'Your games', 'Untick what is not yours.'];
+  refill(page, `add ${known} ${S.who}`, h('header', { class: 'head low' }, h('div', { class: 'who' }, h('h1', {}, title), h('div', { class: 'slot' }, line))),
+    h('div', { class: 'scroll' }, h('div', { class: 'start' },
+      known ? [playersTable(), !S.players || S.who === '' || S.state.games.length ? [S.players ? h('div', { class: 'muted' }, 'Or add one by its name') : null, addByName()] : null]
+        : h('form', { onsubmit: async (event) => {
+          event.preventDefault();
+          const input = event.target.elements.link;
+          input.blur();
+          S.looking = input.value;
+          renderPage();
+          const added = await attempt(() => api('POST', '/api/rooms', { text: input.value }));
+          const typed = S.looking;
+          S.looking = '';
+          if (!added) { renderPage(); $('page-add').querySelector('[name=link]').value = typed; return; }
+          S.adding = false;
+          S.page = 'game';                                  // which is the choice of a player while there are no games
+          await freshState();
+        } },
+        h('input', { type: 'text', name: 'link', class: 'grow', value: S.looking, placeholder: 'https://archipelago.gg/room/\u2026', 'aria-label': 'Room link, or an address with its port', spellcheck: 'false' }),
+        h('button', { class: 'primary', type: 'submit', disabled: !!S.looking }, S.looking ? 'Looking\u2026' : 'Find')))));
 }
 
 // ---------------------------------------------------------------- Archipelago: the text client
@@ -1066,8 +1162,8 @@ function hintsView() {
 }
 
 // ---------------------------------------------------------------- items
-// Every important item of the slot's game: what is still missing, where a hinted one is, and a button
-// to ask for the rest. What the player has comes from the log's sources, so this needs no connection.
+// Every important item of the slot's game in the game's own groups (magic, keyblades, keys): what is
+// still missing first, where a hinted one is, and a button to ask for the rest. What the player has comes from the log's sources, so this needs no connection.
 let itemsAsked = 0;
 
 async function loadItems() {
@@ -1105,8 +1201,7 @@ function itemsView() {
   return [
     h('div', { class: 'bar' }, pointsLine(), h('span', { class: 'grow' }),
       h('input', { type: 'text', class: 'find', value: S.itemFind, placeholder: 'Find any item', 'aria-label': 'Find any item', autocomplete: 'off',
-        oninput: (event) => { S.itemFind = event.target.value; fillItems(); } }),
-      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: S.itemsAll, onchange: (event) => { S.itemsAll = event.target.checked; event.target.blur(); fillItems(); } }), 'Useful too')),
+        oninput: (event) => { S.itemFind = event.target.value; fillItems(); } })),
     h('div', { class: 'scroll items', id: 'items' })];
 }
 
@@ -1135,13 +1230,19 @@ function hintButton(item) {
 const gone = (item) => item.known && item.max === 0 && !item.got && !item.hints.length;      // the player's yaml leaves it out
 const KEY_SHARE = 2;                   // an item with this percentage of the checks behind it is a big one
 
+const TOP = 8;                         // so many of the most important missing items are named at the top
+const LONG = 30;                       // a group with more items than this starts closed
+const surely = (item) => (item.known && item.min > 0) || item.got > 0;
+const lacking = (item) => (surely(item) ? item.got < item.min : !gone(item));
+
 function itemCell(item, hinted) {
   // How many there are is only said where every world has the same number.
   const count = item.known && item.min === item.max && item.max > 0 ? (item.max > 1 ? `${item.got}/${item.max}` : '') : item.got ? `have ${item.got}` : '';
   const all = item.known && item.got + item.hints.length >= Math.max(1, item.max);
   const weight = [item.share ? `About ${item.share}% of the checks need it` : '', item.goal ? 'The goal usually needs it' : ''].filter(Boolean).join('. ');
-  return h('div', { class: 'cell', title: weight || null },
-    h('div', { class: 'grow' }, thing(item.name, item.flags), count ? h('span', { class: 'count' }, count) : null,
+  const note = hinted || !item.known ? '' : gone(item) ? 'not in your world' : surely(item) ? (item.hints.length ? 'hinted' : '') : 'maybe absent';
+  return h('div', { class: 'cell' + (hinted || lacking(item) ? '' : ' had'), title: weight || null },
+    h('div', { class: 'grow' }, thing(item.name, item.flags), count ? h('span', { class: 'count' }, count) : null, note ? h('span', { class: 'note-line', title: note === 'maybe absent' ? 'Not every world has it, and the room does not tell' : null }, note) : null,
       (hinted ? item.hints : []).map((hint) => h('div', { class: 'where' }, place(hint.location), ' in ', person(hint.finding_name), '\u2019s world', hint.entrance ? [' at ', h('span', { class: 'p-entrance' }, hint.entrance)] : null))),
     all || hinted || gone(item) ? null : hintButton(item));
 }
@@ -1152,30 +1253,40 @@ function fillItems(top) {
   const list = S.items && S.items.slot === S.slot ? S.items : null;
   if (!list) { fill(box, h('p', { class: 'muted' }, 'Loading\u2026')); return; }
   const find = S.itemFind.trim().toLowerCase();
-  const wanted = list.items.filter((item) => (!find && gone(item) ? false : find ? item.name.toLowerCase().includes(find) : item.flags & 1 || (S.itemsAll && item.flags & 2) || item.hints.length));
-  const met = (item) => item.got > 0 || item.hints.length > 0;
-  const missing = wanted.filter((item) => item.hints.length || (item.min > item.got && item.min > 0));
-  const have = wanted.filter((item) => item.got > 0 && !missing.includes(item));
-  const maybe = wanted.filter((item) => !met(item) && !missing.includes(item) && !gone(item));
-  const hinted = missing.filter((item) => item.hints.length);
-  const open = missing.filter((item) => !item.hints.length).concat(hinted.filter((item) => item.max - item.got > item.hints.length));
+  const wanted = list.items.filter((item) => (find ? item.name.toLowerCase().includes(find) || item.group.toLowerCase().includes(find) : !gone(item) && (item.flags & 3 || item.hints.length)));
   const key = (item) => item.goal || item.share >= KEY_SHARE;
-  const ranked = list.items.some(key);
-  for (const items of [hinted, open, maybe, have]) items.sort((a, b) => b.goal - a.goal || b.share - a.share || a.name.localeCompare(b.name));
-  const group = (id, title, items, shown) => (items.length ? h('details', { open: find ? true : S.itemsOpen[id] === undefined ? shown : S.itemsOpen[id],
-    ontoggle: (event) => { if (!S.itemFind.trim()) S.itemsOpen[id] = event.target.open; } },
-  h('summary', {}, title, h('span', { class: 'count' }, items.length)), h('div', { class: 'cells' }, items.map((item) => itemCell(item, id === 'hinted')))) : null);
+  const open = (item) => lacking(item) && !(item.known && item.got + item.hints.length >= Math.max(1, item.max));
+  // Within a group: what is surely missing, then what may be, then what the player has. The weightiest first.
+  const rank = (item) => (!lacking(item) ? 3 : !surely(item) ? 2 : item.flags & 1 ? 0 : 1);
+  wanted.sort((a, b) => rank(a) - rank(b) || b.goal - a.goal || b.share - a.share || a.name.localeCompare(b.name, undefined, { numeric: true }));
+  const hinted = wanted.filter((item) => item.hints.length);
+  const urgent = wanted.filter((item) => key(item) && surely(item) && open(item)).slice(0, TOP);
+  const titles = [...list.groups, ''].filter((title) => wanted.some((item) => item.group === title));
+  const id = (title) => `${S.slot}|${title}`;
+
+  const section = (title, name, items, count, shown, where) => h('details', { 'data-group': title, open: find ? true : S.itemsOpen[id(title)] === undefined ? shown : S.itemsOpen[id(title)],
+    ontoggle: (event) => { if (!S.itemFind.trim()) S.itemsOpen[id(title)] = event.target.open; } },
+  h('summary', {}, name, h('span', { class: 'count' }, count)), h('div', { class: 'cells' }, items.map((item) => itemCell(item, where))));
+  const group = (title) => {
+    const items = wanted.filter((item) => item.group === title);
+    const total = items.reduce((sum, item) => sum + Math.max(item.min, item.got), 0);
+    const have = items.reduce((sum, item) => sum + item.got, 0);
+    const count = !total ? '' : have >= total && !items.some((item) => surely(item) && lacking(item)) ? `all ${total}` : `${have} of ${total}`;
+    return section(title, title || (list.groups.length ? 'Other' : 'Items'), items, count, titles.length === 1 || (items.length <= LONG && items.some((item) => key(item) && open(item))));
+  };
+  const go = (item) => {
+    const target = [...box.querySelectorAll('details')].find((each) => each.dataset.group === item.group);
+    target.open = true;
+    target.scrollIntoView({ block: 'start' });
+  };
   const scrollTop = top === undefined ? box.scrollTop : top;
   fill(box,
     list.known || find ? null : h('p', { class: 'muted' }, 'Archway does not know which items matter in this game. Find one by name to ask for it.'),
-    group('hinted', 'Hinted, go and get', hinted, true),
-    group('key', 'Missing, most important', open.filter(key), true),
-    group('missing', ranked ? 'Missing, less important' : 'Missing', open.filter((item) => !key(item)), !ranked),
-    group('maybekey', 'Important, but may not be in your world', maybe.filter(key), true),
-    group('maybe', 'Others that may not be in your world', maybe.filter((item) => !key(item)), false),
-    group('have', 'Have', have, false),
-    find ? group('gone', 'Not in your world', wanted.filter(gone), true) : null,
-    find && !wanted.length ? h('p', { class: 'muted' }, list.items.length ? 'No item with that name' : 'Connect to see the items of this game') : null);
+    hinted.length ? section('hinted', 'Hinted, go and get', hinted, hinted.length, true, true) : null,
+    urgent.length && titles.length > 1 && !find ? h('div', { class: 'urgent' }, h('b', {}, 'Most important missing'),
+      urgent.map((item) => h('button', { type: 'button', class: 'link', title: `Show ${item.group || 'Other'}`, onclick: () => go(item) }, thing(item.name, item.flags)))) : null,
+    titles.map(group),
+    !wanted.length ? h('p', { class: 'muted' }, !find ? '' : list.items.length ? 'No item with that name' : 'Connect to see the items of this game') : null);
   box.scrollTop = scrollTop;
 }
 
@@ -1423,7 +1534,7 @@ function renderSettings() {
 
   const top = page.scrollTop;
   fill(page, h('div', { class: 'settings' },
-    h('h2', {}, 'Room'),
+    h('h2', {}, 'Room of the open multiworld'),
     h('form', { class: 'row', onsubmit: async (event) => {
       event.preventDefault();
       const input = event.target.elements.link;

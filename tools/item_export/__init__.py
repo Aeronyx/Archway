@@ -1,5 +1,5 @@
 """Runs inside Archipelago, put there for a moment by tools/build_items.py: writes which items a
-game has, or without a game which games are installed, how important each is, and how many of it a world gets.
+game has, or without a game which games are installed and how each groups its items, how important each is, and how many of it a world gets.
 
     ArchipelagoLauncher.exe "Archway Item Export" -- <output.json> [<game>]
 
@@ -151,6 +151,8 @@ def export(target, *games):
         result["archipelago"] = Utils.__version__
         if not games:
             result["installed"] = sorted(name for name, cls in AutoWorldRegister.world_types.items() if not cls.hidden)
+            result["groups"] = {name: {group: sorted(items) for group, items in AutoWorldRegister.world_types[name].item_name_groups.items() if group != "Everything"}
+                                for name in result["installed"]}
         for game in games:
             result["games"][game] = _world(AutoWorldRegister.world_types[game])
     except Exception:

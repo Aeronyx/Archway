@@ -4,7 +4,9 @@
             password, seed) and its games. A game is one slot the player owns:
             which profile starts it, the slot name, the per-game choices (tracker
             on/off, controller) and the paths that profile asks for
+            name is what the player calls it, if anything
     active  the id of the room the page is showing
+    player  who the player said they are in the last multiworld they added
     tools   programs shared by several games (controller bridge, a default tracker)
     ticked  setup checklist items the player ticked by hand, by profile
     update  whether Archway.exe updates itself
@@ -26,6 +28,7 @@ DEFAULTS: dict[str, Any] = {
     "version": 2,
     "archipelago_dir": "",
     "active": "",
+    "player": "",
     "feed": {"auto_connect": False, "slots": "first"},      # "first" = follow the room as the first game's slot; "all"
     "tools": {"delfinovin": "", "poptracker": ""},
     "ticked": {},
@@ -33,7 +36,7 @@ DEFAULTS: dict[str, Any] = {
     "rooms": [],
 }
 
-ROOM_DEFAULTS: dict[str, Any] = {"id": "", "url": "", "address": "", "password": "", "seed": "", "games": []}
+ROOM_DEFAULTS: dict[str, Any] = {"id": "", "name": "", "url": "", "address": "", "password": "", "seed": "", "games": []}
 GAME_DEFAULTS: dict[str, Any] = {"id": "", "profile": "", "slot": "", "ap_game": "", "tracker": True, "controller": "auto",
                                  "settings": {}}
 
@@ -195,6 +198,13 @@ class Config:
             if game["id"] == game_id:
                 return game
         return None
+
+    def any_game(self, game_id: str) -> Optional[dict]:
+        """A game of any room, not only of the one shown."""
+        return next((game for room in self.rooms for game in room["games"] if game["id"] == game_id), None)
+
+    def room_by_seed(self, seed: str) -> Optional[dict]:
+        return next((room for room in self.rooms if seed and room["seed"] == seed), None)
 
     def add_game(self, profile: str, slot: str, ap_game: str = "") -> dict:
         game = _merge(GAME_DEFAULTS, {"profile": profile, "slot": slot, "ap_game": ap_game})

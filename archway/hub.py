@@ -26,6 +26,7 @@ from .history import History
 from .httpd import EventStream, HttpError, HttpServer, Request, Response, json_response
 from .items import ItemBook, listing, settings
 from .launch import LaunchError, Launcher, expand, set_patch_server
+from .players import owners
 from .profiles import Profiles
 from .sitelog import SiteLog
 
@@ -145,15 +146,25 @@ class Hub:
             "checked_at": self.room["checked_at"], "busy": self.room["busy"],
         }
 
-    @staticmethod
-    def room_label(room: dict) -> str:
-        """What tells one room from another: whose slots are in it."""
-        slots = list(dict.fromkeys(game["slot"] for game in room["games"]))
-        return ", ".join(slots) or room["address"] or "New room"
+    def room_label(self, room: dict) -> str:
+        """What the player calls the multiworld, or else the games they have in it."""
+        games = [self.game_name(game, self.profiles.get(game["profile"])) for game in room["games"]]
+        return room["name"] or ", ".join(dict.fromkeys(games)) or "New multiworld"
+
+    def _who_i_am(self, people: set[str]) -> str:
+        """Which of the people in a room the player is, going by the multiworlds they already have."""
+        before = [self.config.data["player"]]
+        for room in reversed(self.config.rooms):
+            before += owners(game["slot"] for game in room["games"]).values()
+        names = {name.casefold(): name for name in people}
+        return next((names[name.casefold()] for name in before if name.casefold() in names), "")
 
     def rooms_view(self) -> list[dict]:
-        return [{"id": room["id"], "label": self.room_label(room), "address": room["address"], "url": room["url"],
-                 "active": room is self.config.room} for room in self.config.rooms]
+        return [{"id": room["id"], "label": self.room_label(room), "name": room["name"], "address": room["address"], "url": room["url"],
+                 "active": room is self.config.room,
+                 "games": [{"id": game["id"], "slot": game["slot"], "name": self.game_name(game, self.profiles.get(game["profile"])),
+                            "running": self.launcher.running(game["id"]), "art": self.art_view(game["id"])} for game in room["games"]]}
+                for room in self.config.rooms if room["games"] or room["address"] or room["url"]]
 
     def room_folder(self, room: dict) -> str:
         """Where this room's downloaded files are kept; "" for a room without a link."""
@@ -357,7 +368,7 @@ class Hub:
         for kind in ("cover", "hero"):
             path = found.get(kind, "")
             if kind == "hero" and os.path.basename(path).startswith("igdb-"):       # drawn for a cover: which part to show
-                view["at"] = self.art.numbers.get((self.config.game(game_id) or {}).get("profile", ""), {}).get("at", 25)
+                view["at"] = self.art.numbers.get((self.config.any_game(game_id) or {}).get("profile", ""), {}).get("at", 25)
             view[kind] = f"{zlib.crc32(path.encode('utf-8')):x}-{found[kind + '_time']}" if path else ""
         return view
 
@@ -374,7 +385,7 @@ class Hub:
 
         before = dict(self._art)
         libraries = await asyncio.to_thread(steam.steam_libraries)
-        for game in list(self.config.games):
+        for game in [game for room in self.config.rooms for game in room["games"]]:
             if only in ("", game["id"]):
                 profile = self.profiles.get(game.get("profile", ""))
                 self._art[game["id"]] = await asyncio.to_thread(look, self.game_name(game, profile), art.steam_ids(profile), libraries, game["profile"])
@@ -385,7 +396,7 @@ class Hub:
     async def _fetch_art(self) -> None:
         """Get the public pictures of the games that have none, once per start, while the page is already in use."""
         got = False
-        for game in list(self.config.games):
+        for game in [game for room in self.config.rooms for game in room["games"]]:
             profile = self.profiles.get(game["profile"])
             for kind in ("cover", "hero"):
                 key = (game["profile"], kind)
@@ -607,6 +618,26 @@ class Hub:
                 self._save()
                 self._publish_room()
         return {"removed": room_id}
+
+    async def room_add(self, text: str) -> dict:
+        """The player adds a multiworld. The one shown now is never changed, whatever was typed."""
+        if roomlib.parse_room_url(text):
+            return await self.room_set(text)                    # a link always gets a room of its own
+        self._may_leave_room()
+        address = roomlib.parse_address_input(text, "archipelago.gg")
+        if not address:
+            raise HttpError(400, "That is not a room link or an address.", "input")
+        async with self._room_lock:
+            result = await roomlib.probe(address)
+            if roomlib.verdict(result) == roomlib.UNREACHABLE:
+                raise HttpError(409, f"No answer at {address} ({result.why}).", "link")
+            room = self.config.room_by_seed(result.seed)
+            if not room:
+                room = self.config.add_room(address=address, seed=result.seed or "")
+                await self._show_room(room)
+                self._room_ok(result, roomlib.OK)
+                return self.room_view()
+        return await self.room_activate(room["id"])
 
     async def room_set(self, text: str, force: bool = False, as_new: bool = False) -> dict:
         """The player typed a port, an address, or pasted a room page link.
@@ -900,10 +931,13 @@ class Hub:
         for hint in hints:
             if not hint["found"] and hint["item"] in rows:
                 rows[hint["item"]]["hints"].append({key: hint[key] for key in ("finding_name", "location", "entrance")})
+        groups = self.items.groups(game)
+        for name, row in rows.items():
+            row["group"] = groups.get(name, "")
         checks = self.feed.open_checks(slot)
         if checks is None:
             checks = self.datapackage.location_names(game)
-        return {"slot": slot, "game": game, "known": bool(known), "items": list(rows.values()), "checks": checks}
+        return {"slot": slot, "game": game, "known": bool(known), "items": list(rows.values()), "groups": list(dict.fromkeys(groups.values())), "checks": checks}
 
     # ------------------------------------------------------------------ routes
     def register(self, server: HttpServer) -> None:
@@ -949,6 +983,18 @@ class Hub:
             return json_response(await self.room_set(str(body.get("text", "")), bool(body.get("force")),
                                                      bool(body.get("as_new"))))
 
+        async def room_add(request: Request) -> Response:
+            return json_response(await self.room_add(str(request.json().get("text", ""))))
+
+        async def room_name(request: Request) -> Response:
+            room = self.config.find_room(request.params[0])
+            if not room:
+                raise HttpError(404, "no such room")
+            room["name"] = " ".join(str(request.json().get("name", "")).split())[:60]
+            self._save()
+            self._publish_room()
+            return json_response({"label": self.room_label(room)})
+
         async def room_open(request: Request) -> Response:
             return json_response(await self.room_activate(request.params[0]))
 
@@ -969,16 +1015,18 @@ class Hub:
             if not status.answered:
                 raise HttpError(409, "The Archipelago site did not answer.", "room")
             mine = self.config.slot_names()
+            people = owners(name for name, _game in status.players)
             players = []
             for number, (name, game) in enumerate(status.players, 1):
                 known = self.profiles.match(game)
-                players.append({"slot": name, "game": game, "added": name in mine, "known": bool(known),
+                players.append({"slot": name, "game": game, "player": people[name], "added": name in mine, "known": bool(known),
                                 "profile": known or ("ap_patch" if number in status.with_file else "ap_component")})
-            return json_response({"players": players})
+            return json_response({"players": players, "me": self._who_i_am(set(people.values()))})
 
         async def games_pick(request: Request) -> Response:
             """Add several of the room's slots at once, and fetch the files they need."""
-            wanted = request.json().get("slots")
+            body = request.json()
+            wanted = body.get("slots")
             wanted = [w for w in wanted if isinstance(w, dict)] if isinstance(wanted, list) else []
             picks = [(str(w.get("profile", "")), str(w.get("slot", "")).strip(), str(w.get("game", ""))) for w in wanted]
             if not picks or any(not self.profiles.get(profile) or not slot for profile, slot, _game in picks):
@@ -990,6 +1038,9 @@ class Hub:
             self._publish_games()
             self._publish_room()
             self._spawn(self.refresh_setup())
+            if body.get("player"):
+                self.config.data["player"] = str(body["player"])
+                self._save()
             if self.config.room["url"]:
                 self._spawn(self._fetch_quietly(added))
             return json_response({"added": added})
@@ -1021,7 +1072,7 @@ class Hub:
             return json_response(self.game_view(game))
 
         async def game_art(request: Request) -> Response:
-            path = (self._art.get(game_or_404(request)["id"]) or {}).get(request.params[1], "")
+            path = (self._art.get(request.params[0]) or {}).get(request.params[1], "")      # of any room
             if not path:
                 raise HttpError(404, "no picture")
             try:
@@ -1265,6 +1316,8 @@ class Hub:
         server.add("POST", "/api/room/set", room_set)
         server.add("POST", "/api/room/password", room_password)
         server.add("POST", "/api/room/players", room_players)
+        server.add("POST", "/api/rooms", room_add)
+        server.add("POST", r"/api/rooms/([a-z0-9\-]+)/name", room_name)
         server.add("POST", r"/api/rooms/([a-z0-9\-]+)/open", room_open)
         server.add("POST", r"/api/rooms/([a-z0-9\-]+)/remove", room_remove)
         server.add("POST", "/api/games", game_add)

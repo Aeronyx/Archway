@@ -135,7 +135,9 @@ One session logs in as one of the player's slots with the `TextOnly` tag and `it
 - its weight: the percentage of checks that the world's own logic keeps out of reach without that item, and whether the goal is. The page calls an item most important if the goal or 2% of the checks hang on it;
 - where the yaml decides how many there are, a rule for it (`tools/item_rules.py`): a small decision tree over the slot data, kept only if it also fits worlds it was not made from.
 
-So the list follows the player's yaml. The slot data comes from the room's page (`/api/slot_data_tracker`) or the live session; only the settings the rules ask for are kept. On the host's own PC `multidata.py` reads the exact numbers from Archipelago's `output/AP_<seed>.zip`, and nothing else from it. An item that stays undecided, because a world picks it at random or does not tell the setting, is listed apart.
+So the list follows the player's yaml. The slot data comes from the room's page (`/api/slot_data_tracker`) or the live session; only the settings the rules ask for are kept. On the host's own PC `multidata.py` reads the exact numbers from Archipelago's `output/AP_<seed>.zip`, and nothing else from it. An item that stays undecided, because a world picks it at random or does not tell the setting, is marked "maybe absent".
+
+The page shows the items in groups, which are chosen per game in `tools/item_groups.json`: an ordered list of groups, each with item names, patterns (`* Element`) and groups of the world itself (`@Keyblade`, what `!hint` accepts too). `tools/build_items.py <copy> --groups` sorts the items into them, writes the result into `items.json`, and says which important items fit nowhere; the page puts those under "Other".
 
 What a slot has comes from its session or from the site's tracker, whichever has more (`hub.item_list`), so the page needs no connection. Hint points do: `feed.points` keeps the last ones told, also by a short-lived session. Asking for an item that is not in the world costs nothing.
 
@@ -282,6 +284,8 @@ Not yet tested:
 - **Linux and macOS.**
 
 ## Several rooms, and files from the room page
+
+To the player a room is a multiworld. The side has two levels: the list of multiworlds, and inside one its games. `Hub.room_add` adds one and never changes the one shown. Which slots are one person's is told from their names (`players.py`: ZoeKH2 and ZoeSkul are Zoe), only to propose them: the page shows the slots before adding, and any can be picked by hand. The player chosen is remembered and put first the next time.
 
 - The settings hold a list of rooms, each with its own address, seed and games. One is active, and the page only shows that one. A version 1 file is read as one room and copied to `archway.json.v1` before it is rewritten.
 - Pasting a link to another multiworld adds a room. A typed address that turns out to be another multiworld's is refused, with "Add as new room" on offer. "Save anyway" on such an address forgets the old seed and link.

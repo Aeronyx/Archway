@@ -1,6 +1,7 @@
 """Refresh archway/data/items.json: which items each game has and which of them are important.
 
     python tools/build_items.py <Archipelago folder> [<game> ...]
+    python tools/build_items.py <Archipelago folder> --groups          only sort the items into groups again; takes seconds
 
 Takes every world in the folder, or only the games named. A small world is put in its custom_worlds to read them, and taken
 out again; it generates each game alone many times, which takes some minutes. Use a copy, never the
@@ -17,6 +18,7 @@ from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [ROOT, os.path.join(ROOT, "tools")]
 
+import item_groups                                     # noqa: E402
 import item_rules                                      # noqa: E402
 
 OUT = os.path.join(ROOT, "archway", "data", "items.json")
@@ -71,7 +73,8 @@ def main(folder: str, *only: str) -> int:
         try:
             with zipfile.ZipFile(helper, "w") as archive:
                 archive.write(os.path.join(ROOT, "tools", "item_export", "__init__.py"), "item_export/__init__.py")
-            wanted = list(only) or ask(0)["installed"]
+            first = ask(0)
+            wanted = [] if only == ("--groups",) else list(only) or first["installed"]
             with ThreadPoolExecutor(PARTS) as pool:
                 answers = list(pool.map(ask, range(1, len(wanted) + 1), wanted))
         finally:
@@ -81,10 +84,23 @@ def main(folder: str, *only: str) -> int:
         if answer.get("error"):
             print(f"left out {game}: {answer['error'].strip().splitlines()[-1]}")
         result["games"].update(answer["games"])
-    return save(result)
+    return save(result, first["groups"])
 
 
-def save(result: dict) -> int:
+def group(games: dict, worlds: dict) -> None:
+    """Put each game's items in the groups of item_groups.json. A game that is not installed keeps the groups it had."""
+    for game, rules in item_groups.load().items():
+        if game not in games or game not in worlds:
+            continue
+        names = list(games[game]["items"])
+        games[game]["groups"], idle = item_groups.sort(rules, names, worlds[game])
+        placed = {number for numbers in games[game]["groups"].values() for number in numbers}
+        left = [name for number, name in enumerate(names) if number not in placed and games[game]["items"][name][0] & 3]
+        if idle or left:
+            print(f"{game}: fits nothing: {', '.join(idle) or '-'}. In no group: {', '.join(left) or '-'}".encode("ascii", "replace").decode())
+
+
+def save(result: dict, worlds: dict) -> int:
     games = {}
     if os.path.exists(OUT):
         with open(OUT, encoding="utf-8") as handle:
@@ -101,6 +117,7 @@ def save(result: dict) -> int:
         usable[game] = data
     with ProcessPoolExecutor(PARTS) as workers:
         games.update(zip(usable, workers.map(entry, usable.values())))
+    group(games, worlds)
     with open(OUT, "w", encoding="utf-8", newline="\n") as handle:       # a line per game, so a change can be read
         lines = [f"{json.dumps(game, ensure_ascii=False)}:{json.dumps(games[game], ensure_ascii=False, separators=(',', ':'))}"
                  for game in sorted(games, key=str.lower)]

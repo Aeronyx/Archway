@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import urllib.request
 import os
 import sys
 import threading
@@ -21,6 +22,7 @@ from archway import app as app_module, launch, patches, room as roomlib, system 
 from archway.config import Config                                         # noqa: E402
 from archway.httpd import HttpError, HttpServer                           # noqa: E402
 from archway.hub import Hub                                               # noqa: E402
+from archway.players import owners                                       # noqa: E402
 from tests.fakes import FakeApServer, closed_port                         # noqa: E402
 from tests.test_local import QuietSite, Sandbox, post                     # noqa: E402
 
@@ -84,6 +86,18 @@ class SeveralRoomsInSettings(Sandbox):
         config = self.config()
         self.assertIs(config.add_room(address="h:1"), config.room)
         self.assertEqual(len(config.rooms), 1)
+
+
+class PlayerNames(unittest.TestCase):
+    def test_slots_of_one_person_are_found_by_name(self) -> None:
+        for slots, expected in (
+            (["ZoeKH2", "BenCC", "ZoeSkul", "BenMP", "ZoeSM64"], ["Zoe", "Ben", "Zoe", "Ben", "Zoe"]),
+            (["Ann_1", "Ann-2", "ann 3", "Bob"], ["Ann", "Ann", "Ann", "Bob"]),
+            (["zoekh2", "ZoeSkul", "ZoeSM64"], ["Zoe"] * 3),
+            (["annkh2", "annskul", "bob"], ["ann", "ann", "bob"]),
+            (["Al", "Alfred", "JKirby", "JMario"], ["Al", "Alfred", "JKirby", "JMario"]),
+            (["Solo", "\u540d\u524d", ""], ["Solo", "\u540d\u524d", ""])):
+            self.assertEqual(list(owners(slots).values()), expected)
 
 
 class PatchFileTests(unittest.TestCase):
@@ -182,6 +196,47 @@ class RoomHub(Sandbox, unittest.IsolatedAsyncioTestCase):
             await hub.room_set(self.link + "UPsamexxxx")
             self.assertEqual((len(hub.config.rooms), hub.config.games[0]["slot"]), (1, "Me"))
             self.assertEqual(hub.config.room["url"], self.link + "UPsamexxxx")
+
+    async def test_adding_a_multiworld_never_changes_the_one_shown(self) -> None:
+        async with FakeApServer(seed="old") as old, FakeApServer(seed="new") as new:
+            hub = self.hub(room={"address": f"127.0.0.1:{old.port}"}, games=[{"profile": "sotn", "slot": "Me"}])      # its seed is not known yet
+            before = json.dumps(hub.config.room)
+            await hub.room_add(f"127.0.0.1:{new.port}")
+            self.assertEqual((len(hub.config.rooms), hub.config.room["seed"], hub.config.games), (2, "new", []))
+            self.assertEqual(json.dumps(hub.config.rooms[0]), before)
+            await hub.room_activate(hub.config.rooms[0]["id"])
+            await hub.room_add(f"127.0.0.1:{new.port}")                           # had already: it is only opened
+            self.assertEqual((len(hub.config.rooms), hub.config.room["seed"]), (2, "new"))
+            for wrong in ("nonsense!", f"127.0.0.1:{closed_port()}"):
+                with self.assertRaises(HttpError):
+                    await hub.room_add(wrong)
+            self.assertEqual(len(hub.config.rooms), 2)
+
+    async def test_choosing_a_player_is_remembered_for_the_next_multiworld(self) -> None:
+        async with FakeApServer() as server:
+            mock_site.LIVE_PORT, mock_site.DEAD_PORT = server.port, closed_port()
+            mock_site.PLAYERS[:] = [["ZoeKH2", "Kingdom Hearts 2"], ["BenCC", "CrossCode"], ["ZoeSkul", "Skul: The Hero Slayer"], ["Solo", "Unknown Game"]]
+            hub = self.hub()
+            port = await self.serve(hub)
+            await self.request(port, "/api/rooms", {"text": self.link + "UPplayersx"})
+            listed = await self.request(port, "/api/room/players", {})
+            self.assertEqual([player["player"] for player in listed["players"]], ["Zoe", "BenCC", "Zoe", "Solo"])
+            self.assertEqual(listed["me"], "")
+            await self.request(port, "/api/games/pick", {"player": "Zoe", "slots": [player for player in listed["players"] if player["player"] == "Zoe"]})
+            self.assertEqual([game["slot"] for game in hub.config.games], ["ZoeKH2", "ZoeSkul"])
+            self.assertEqual(hub.room_label(hub.config.room), "Kingdom Hearts 2, Skul: The Hero Slayer")
+            await self.request(port, f"/api/rooms/{hub.config.room['id']}/name", {"name": "  New   Year "})
+            self.assertEqual(hub.rooms_view()[0]["label"], "New Year")
+            self.assertEqual((await self.request(port, "/api/room/players", {}))["me"], "Zoe")
+            hub.config.data["player"] = ""                                        # added before Archway asked who it is
+            self.assertEqual(hub._who_i_am({"zoe", "Ben"}), "zoe")
+
+    async def request(self, port: int, path: str, body: dict) -> dict:
+        def ask() -> dict:
+            asked = urllib.request.Request(f"http://127.0.0.1:{port}{path}", json.dumps(body).encode(), {"X-Archway-Token": "tok", "Content-Type": "application/json"})
+            with urllib.request.urlopen(asked, timeout=20) as answer:
+                return json.load(answer)
+        return await asyncio.to_thread(ask)
 
     async def test_picking_slots_fetches_their_files(self) -> None:
         async with FakeApServer() as server:

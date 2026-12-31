@@ -13,6 +13,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
+import item_groups                                                         # noqa: E402
 import item_rules                                                          # noqa: E402
 import build_items                                                         # noqa: E402
 from archway.httpd import HttpError                                        # noqa: E402
@@ -44,6 +45,26 @@ class Lists(unittest.TestCase):
         self.assertEqual(set(rows), {"Key", "New"})
         self.assertEqual((rows["Key"]["got"], rows["New"]["flags"], rows["New"]["known"]), (1, 1, False))
         self.assertEqual(len(listing(known, [], {}, {})), 2)                # nothing known of the room yet
+
+
+    def test_groups(self) -> None:
+        names = ["Fire", "Donald Fire Boost", "Fire Boost", "Star Seeker", "Rock"]
+        rules = {"Magic": ["Fire", "Ice"], "Abilities": ["* Boost"], "Donald": ["Donald *"], "Keyblades": ["@Keyblade"]}
+        found, idle = item_groups.sort(rules, names, {"Keyblade": {"Star Seeker", "Fire"}})
+        self.assertEqual(found, {"Magic": [0], "Abilities": [2], "Donald": [1], "Keyblades": [3]})
+        self.assertEqual(idle, ["Magic: Ice"])
+
+    def test_the_big_games_are_grouped(self) -> None:
+        book = ItemBook()
+        groups = book.groups("Kingdom Hearts 2")
+        self.assertEqual([groups[name] for name in ("Fire Element", "Oathkeeper", "Final Form", "Goofy Item Boost", "Ice Cream")],
+                         ["Magic", "Keyblades", "Drive forms", "Donald's and Goofy's abilities", "World visits"])
+        self.assertEqual(book.groups("No such game"), {})
+        for game, data in book._games.items():
+            important = [name for name, row in data["items"].items() if row[0] & PROGRESSION]
+            if len(important) > 25:
+                placed = book.groups(game)
+                self.assertGreater(sum(name in placed for name in important) / len(important), 0.8, game)
 
 
 class Settings(unittest.TestCase):

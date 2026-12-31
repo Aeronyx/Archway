@@ -8,9 +8,9 @@ Archway works beside Archipelago's clients, PopTracker and the website; it does 
 
 ## What it does
 
-- **Setup.** Paste the link to your room and tick your slots. Each game then lists what it needs on your computer, ticks off what it finds, and links to the rest. Your patch file is downloaded from the room.
+- **Setup.** Add a multiworld by pasting the link to its room and choosing which player you are: all your games in it are added, however many there are. You can have several multiworlds and switch between them. Each game then lists what it needs on your computer, ticks off what it finds, and links to the rest. Your patch file is downloaded from the room.
 - **Play.** One button checks the room, finds it again if its port changed and wakes it if it is asleep. Then it starts your tracker, the game and its client. Where a game wants the address typed in, it is on the page, and Play has already copied it.
-- **Archipelago.** Log, Items and Hints. Items lists what matters in your game, the most important first: what you miss, where a hinted item is, your hint points, and a button to ask for the next one. It follows your yaml. Item and check names fill in as you type a hint. "«" hides the games, so the log has the window to itself. Log and Hints are as in the text client. The log also has what everyone found while you were away, without the host having to share it, and without logging you in.
+- **Archipelago.** Log, Items and Hints. Items lists what matters in your game in the game's own groups, such as magic, keyblades and abilities, the most important first: what you miss, where a hinted item is, your hint points, and a button to ask for the next one. It follows your yaml. Item and check names fill in as you type a hint. "«" hides the games, so the log has the window to itself. Log and Hints are as in the text client. The log also has what everyone found while you were away, without the host having to share it, and without logging you in.
 - **Yamls.** Fill in a form to make your player yaml, or open one you have. You need neither Archipelago nor the game's world for it.
 
 ![Once a game is set up: Play, and the few things to choose](docs/images/play.jpg)
@@ -55,7 +55,7 @@ From version 0.4.0 on, Archway keeps itself up to date: it downloads a new relea
 
 You need Windows. Symphony of the Night, Metroid Prime, Kingdom Hearts 2 and Isaac also need [Archipelago](https://github.com/ArchipelagoMW/Archipelago/releases) itself.
 
-First use: paste the link to your room's page, tick the slots that are yours, and work down each game's list.
+First use: paste the link to your room's page, choose which player you are, and work down each game's list.
 
 Archway exits a few seconds after you close its window. Starting it again while it runs brings its window forward.
 
@@ -91,10 +91,11 @@ python tools/build_apworld.py
 | `archway/data/items.json` | Each game's items: how important, and how many a world gets |
 | `archway/data/options/` | Each game's options, for the yaml maker |
 | `archway/data/ui/` | The page: plain HTML, CSS and JavaScript |
-| `tests/` | 137 tests; `python -m unittest discover -s tests -t .` |
+| `tests/` | 177 tests; `python -m unittest discover -s tests -t .` |
 | `tools/build_exe.py` | Builds `Archway.exe` |
 | `tools/build_apworld.py` | Packages `archway/` for Archipelago |
 | `tools/build_items.py`, `tools/item_rules.py` | Exports the games' items from a copy of Archipelago, and which settings decide them |
+| `tools/item_groups.json` | The groups the Items page shows for each game; edit it and run `build_items.py <folder> --groups` |
 | `tools/build_options.py` | Exports the games' options from an Archipelago install |
 | `tools/make_icons.ps1` | Rebuilds the icon files from `icon.svg` |
 | `tools/try_session.py` | Follows a room from the command line |
