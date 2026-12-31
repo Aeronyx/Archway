@@ -17,11 +17,15 @@ import json
 import os
 import re
 import ssl
+import time
 import uuid as _uuid
 from typing import Any, Callable, Iterable, Optional
 
 from .room import schemes_for, split_address
 from .ws import ConnectionClosed, WebSocket, WebSocketError
+
+PING_SECONDS = 20.0             # a ping this often; a healthy server answers each
+SILENT_SECONDS = 50.0           # nothing heard for this long: the connection is dead, whatever Windows says
 
 REFUSAL_TEXT = {
     "InvalidSlot": "there is no slot with that name in this room",
@@ -104,7 +108,7 @@ class ApSession:
 
     def __init__(self, address: str, slot_name: str, password: str = "", *, datapackage: DataPackage,
                  on_event: Optional[EventHandler] = None, items_handling: int = 0b111,
-                 tags: Iterable[str] = ("TextOnly",), client_uuid: str = "", game: str = "") -> None:
+                 tags: Iterable[str] = ("TextOnly",), client_uuid: str = "", game: str = "", seed: str = "") -> None:
         self.address = address
         self.slot_name = slot_name
         self.password = password
@@ -113,6 +117,7 @@ class ApSession:
         self.items_handling = items_handling
         self.tags = list(tags)
         self.game = game                      # empty for a text-only client: the server skips game validation
+        self.seed = seed                      # the multiworld that must answer; "" for any
         self.client_uuid = client_uuid or _uuid.uuid4().hex
 
         self.state = "idle"                   # idle, connecting, connected, refused, error, closed
@@ -251,8 +256,11 @@ class ApSession:
 
     async def _keepalive(self) -> None:
         while True:
-            await asyncio.sleep(30)
+            await asyncio.sleep(PING_SECONDS)
             if self._ws:
+                if time.monotonic() - self._ws.heard > SILENT_SECONDS:
+                    self._ws.abort()
+                    return
                 try:
                     await self._ws.ping()
                 except WebSocketError:
@@ -270,6 +278,10 @@ class ApSession:
         cmd = packet.get("cmd")
         if cmd == "RoomInfo":
             self.room_info = packet
+            if self.seed and packet.get("seed_name") not in (None, "", self.seed):
+                self._set_state("error", "another room answers at that address now")     # do not log in there
+                await self._ws.close()
+                return
             checksums = packet.get("datapackage_checksums") or {}
             games = packet.get("games") or list(checksums)
             missing = [g for g in games if not self.datapackage.has(g, str(checksums.get(g, "")))]

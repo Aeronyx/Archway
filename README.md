@@ -59,7 +59,7 @@ First use: paste the link to your room's page, tick the slots that are yours, an
 
 Archway exits a few seconds after you close its window. Starting it again while it runs brings its window forward.
 
-A slot is only logged in when you press Connect, send a message or a command, or ask for a hint; the room sees that, exactly as when you open a text client. A game, client or tracker that Play starts logs in as it always does. Checking the room and reading its log or hints logs nothing in.
+A slot is only logged in when you press Play or Connect, send a message or a command, or ask for a hint; the room sees that, exactly as when you open a text client. Play connects the log as the game's slot, so it is live while you play; a game, client or tracker that it starts logs in as it always does. Without a connection the log is read from the room's page once a minute. Checking the room and reading its log or hints logs nothing in.
 
 ### From a checkout
 

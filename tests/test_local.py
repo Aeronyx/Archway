@@ -429,6 +429,7 @@ class PlayTests(HubSandbox, unittest.IsolatedAsyncioTestCase):
             with mock.patch.multiple(system, start=start, gamecube_adapter_present=lambda: False):
                 status, body = await post(port, "/api/games/sm64/play", {"dry_run": True})
                 self.assertEqual((status, [a["kind"] for a in body["plan"]["actions"]], started), (200, ["tracker", "start"], []))
+                self.assertEqual(room.received, [])                              # the room was looked at, not logged in to
 
                 status, body = await post(port, "/api/games/sm64/play", {})
                 self.assertEqual((status, body["started"], body["copied"]), (200, True, True))
@@ -436,7 +437,11 @@ class PlayTests(HubSandbox, unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([name for name, _p in started], ["poptracker.exe", "sm64.us.f3dex2e.exe"])
                 self.assertEqual([data["text"] for kind, data in told if kind == "launch"],
                                  ["checking the room", "opening the tracker", "starting the game", ""])
-                self.assertEqual(room.received, [])                              # the room was looked at, not logged in to
+                for _ in range(100):                                             # Play makes the log live, as the game's slot
+                    if hub.feed.wanted and room.received:
+                        break
+                    await asyncio.sleep(0.03)
+                self.assertEqual((hub.feed.primary, room.received[0]["cmd"]), (hub.config.game("sm64")["slot"], "GetDataPackage"))
                 self.assertTrue(hub.snapshot()["games"][0]["running"])
 
                 status, body = await post(port, "/api/games/sm64/play", {})

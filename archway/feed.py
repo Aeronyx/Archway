@@ -21,6 +21,7 @@ from .apclient import ApSession, DataPackage
 from .history import History
 
 SAVE_SECONDS = 3.0            # changes to the slots' state are written together, this long after the first
+RETRY_SECONDS = (2, 5, 10, 20, 30, 60)      # waits between attempts to get a lost connection back
 RECEIVED_SHOWN = 150          # newest received items sent to the page per slot
 
 
@@ -30,11 +31,14 @@ class FeedError(Exception):
 
 class FeedService:
     def __init__(self, *, datapackage: DataPackage, publish: Callable[[str, dict], None], client_uuid: str,
-                 my_slots: Callable[[], list[str]], max_entries: int = 400) -> None:
+                 my_slots: Callable[[], list[str]], max_entries: int = 400,
+                 on_lost: Optional[Callable[[], None]] = None) -> None:
         self.datapackage = datapackage
         self.publish = publish
         self.client_uuid = client_uuid
         self.my_slots = my_slots
+        self.on_lost = on_lost                       # called when the room stays away: it may have moved
+        self._linked: set[str] = set()               # slots that were connected: these are never given up
         self.sessions: dict[str, ApSession] = {}
         self._runners: dict[str, asyncio.Task] = {}
         self._lingering: set = set()
@@ -58,6 +62,7 @@ class FeedService:
         self.wanted = True
         self.address, self.password = address, password
         self.primary = slot_names[0]
+        self._linked.clear()
         for name in slot_names:
             self._runners[name] = asyncio.create_task(self._run_slot(name))
         self._publish_state()
@@ -124,16 +129,18 @@ class FeedService:
     async def _run_slot(self, name: str) -> None:
         failures = 0
         while self.wanted:
-            session = ApSession(self.address, name, self.password, datapackage=self.datapackage,
-                                on_event=self._on_event, client_uuid=self.client_uuid)
+            session = ApSession(self.address, name, self.password, datapackage=self.datapackage, on_event=self._on_event,
+                                client_uuid=self.client_uuid, seed=self.history.name if self.history else "")
             self.sessions[name] = session
             await session.run()
             if not self.wanted or session.state == "refused":
                 return
             failures = 0 if session.connected.is_set() else failures + 1
-            if failures >= 3:
+            if failures >= 3 and name not in self._linked:
                 return
-            await asyncio.sleep(5)
+            if failures % 3 == 2 and self.on_lost:
+                self.on_lost()
+            await asyncio.sleep(RETRY_SECONDS[min(failures, len(RETRY_SECONDS) - 1)])
 
     # ------------------------------------------------------------------ events from the sessions
     def _my_numbers(self, session: ApSession) -> set[int]:
@@ -144,6 +151,7 @@ class FeedService:
         if kind in ("state", "info"):
             self._publish_state()
         elif kind == "connected":
+            self._linked.add(session.slot_name)
             if session.slot_name == self.primary or self.primary not in self.sessions:
                 task = asyncio.create_task(session.watch_hints(sorted(self._my_numbers(session))))
                 self._lingering.add(task)
@@ -259,7 +267,7 @@ class FeedService:
             state = "off"
         elif any(s["state"] == "connected" for s in slots):
             state = "connected"
-        elif not slots or any(s["state"] in ("connecting", "idle") for s in slots):
+        elif not slots or any(s["state"] in ("connecting", "idle") or s["name"] in self._linked and s["state"] != "refused" for s in slots):
             state = "connecting"
         else:
             state = "failed"

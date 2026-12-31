@@ -36,8 +36,8 @@ UI_FILES = {
     "/icon.svg": ("icon.svg", "image/svg+xml"),
 }
 ROOM_FRESH_SECONDS = 20.0
-SITE_SECONDS = 120.0                # how often the site's tracker is read while the page is open
-SITE_FRESH_SECONDS = 60.0          # the site renews it once a minute: asking more often gives the same
+SITE_SECONDS = 60.0                 # how often the site's tracker is read while the page is open; half as often with a live log
+SITE_FRESH_SECONDS = 55.0          # the site renews it once a minute: asking more often gives the same
 ROOM_OK = (roomlib.OK, roomlib.OK_UNVERIFIED)
 SHORTCUT_ABOUT = "One window for your Archipelago multiworld"
 
@@ -65,7 +65,8 @@ class Hub:
                                  on_change=self._publish_games)
         self.datapackage = DataPackage(os.path.join(cache_dir, "datapackage"), [shared_datapackage_dir])
         self.feed = FeedService(datapackage=self.datapackage, publish=self.publish,
-                                client_uuid=self._client_uuid(cache_dir), my_slots=config.slot_names)
+                                client_uuid=self._client_uuid(cache_dir), my_slots=config.slot_names,
+                                on_lost=lambda: self._spawn(self.room_check(find=False)))
 
         self.room = {"state": "unknown", "detail": "", "checked_at": 0.0, "busy": False}
         self._room_lock = asyncio.Lock()
@@ -338,7 +339,7 @@ class Hub:
         while not self.stop.is_set():
             if self.subscribers or not self.had_subscriber:
                 await self.refresh_site()
-            await asyncio.sleep(SITE_SECONDS)
+            await asyncio.sleep(SITE_SECONDS * (2 if self.feed.view()["state"] == "connected" else 1))
 
     # ------------------------------------------------------------------ pictures
     def art_view(self, game_id: str) -> dict:
@@ -768,9 +769,9 @@ class Hub:
         self.updater.restart = True
         self.stop.set()
 
-    async def _auto_feed(self) -> None:
+    async def _auto_feed(self, first: str = "") -> None:
         try:
-            await self.feed_connect()
+            await self.feed_connect(first)
         except HttpError as exc:
             self.publish("toast", {"level": "warn", "text": f"Feed not connected: {exc.message}"})
 
@@ -1038,6 +1039,8 @@ class Hub:
                 if not tracker_only:
                     self.publish("launch", {"game": game["id"], "text": ""})
                     self._publish_games()
+            if not tracker_only and self.feed.view()["state"] in ("off", "failed"):
+                self._spawn(self._auto_feed(game["slot"]))        # the game logs this slot in anyway: make the log live
             return json_response({"started": True, "copied": copied, "plan": plan.as_dict()})
 
         async def yaml_list(_request: Request) -> Response:

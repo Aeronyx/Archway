@@ -204,6 +204,10 @@ function listen() {
   };
 }
 
+// The log is often read on a second monitor while a game has the keyboard. Browsers may put a page
+// nobody touches to sleep, but not one that holds a lock.
+if (navigator.locks) navigator.locks.request('archway-awake', { mode: 'shared' }, () => new Promise(() => {}));
+
 function handle(message) {
   const st = S.state;
   if (message.type === 'hello') {
@@ -235,11 +239,14 @@ function handle(message) {
       break;
     }
     case 'feed': {
+      const before = st.feed;
       st.feed = message.feed;
       const failed = st.feed.slots.find((slot) => slot.error);
       if (st.feed.state === 'failed' && S.feedState !== 'failed') say(`Archipelago: ${failed ? failed.error : 'no answer'}`, true);
       S.feedState = st.feed.state;
-      if (S.page === 'archipelago') renderPage();
+      // Every check changes the counts, which only Hints shows: the log is not drawn again for them.
+      const same = before.state === st.feed.state && before.primary === st.feed.primary;
+      if (viewing('hints') || (viewing('log') && !same)) renderPage();
       break;
     }
     case 'feed_entry':
@@ -810,6 +817,7 @@ function renderArchipelago() {
   const joined = feed.state !== 'off' && feed.state !== 'failed';
   refill(page, S.tab,
     h('div', { class: 'tabs' }, h('nav', { 'aria-label': 'Views' }, tab('log', 'Log'), tab('hints', 'Hints')), h('span', { class: 'grow' }),
+      h('span', { class: 'muted' }, feed.state === 'connected' ? 'Live' : feed.state === 'connecting' ? '' : site.multiworld ? 'Updates once a minute' : ''),
       slots.length > 1 ? h('select', { 'aria-label': 'Slot', value: S.slot, onchange: (event) => { S.slot = event.target.value; event.target.blur(); renderPage(); } },
         slots.map((slot) => h('option', { value: slot }, slot))) : null,
       h('button', { type: 'button', disabled: !S.slot, onclick: () => attempt(() => api('POST', joined ? '/api/feed/disconnect' : '/api/feed/connect', { slot: S.slot })) },

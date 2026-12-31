@@ -19,7 +19,7 @@ Remaining checks are left to PopTracker and the web tracker. A version with its 
 2. **One source of truth for the room.** The address lives in one settings file. Anything that keeps its own copy (a patch file, a client's address bar) is written from it.
 3. **Games are data.** Everything about starting a game is a JSON profile. Supporting a new game should mean writing a profile.
 4. **The room link is the root.** From the room page link come the current port, the slots and their games, and a way to wake the room.
-5. **Never log in unasked.** Checking the room reads the server's public greeting and sends nothing. A slot is only logged in when the player connects the feed or sends a command, because the rest of the room sees that.
+5. **Never log in unasked.** Checking the room reads the server's public greeting and sends nothing. A slot is only logged in when the player presses Play (the game logs it in too), connects the feed or sends a command, because the rest of the room sees that.
 6. **Standard library only.** No packages to install, and the same code runs inside Archipelago's bundled Python.
 7. **One window, nothing left behind.** Archway exits a few seconds after its window closes, and its window closes if Archway exits. It never closes a program it did not start.
 8. **Familiar words and colours.** Slots, hints, `!commands`, and the item and player colours players already know.
@@ -314,4 +314,5 @@ Against a local `ArchipelagoServer` (`--host 127.0.0.1`), from a copy of Archipe
 - "New" means first seen since the last time Archway looked before it was started.
 - Of things first seen together the site only tells the order in which each slot received its own. The slots are laid side by side from first to last, which is near the real order but not exact.
 - A find heard while connected replaces the site's copy of it in the log, since its time is exact.
-- The site renews its tracker once a minute. Archway asks every two minutes while its window is open.
+- The site renews its tracker once a minute. Archway asks once a minute while its window is open, and every two minutes while the log is live.
+- The live log gets every line as the server sends it. A connection that was up is never given up: it is tried again after 2 seconds, then less and less often up to once a minute, and Archway looks whether the room moved. A server that is silent for 50 seconds, pings included, counts as gone. When reconnecting, a slot is only logged in if the same multiworld answers, since the site reuses ports.

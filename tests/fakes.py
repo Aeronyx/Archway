@@ -74,6 +74,8 @@ class Conn:
             opcode, payload = await self.recv_frame()
             if opcode == 0x1:
                 return json.loads(payload.decode("utf-8"))
+            if opcode == 0x9:
+                await self.send_frame(0xA, payload)
             if opcode == 0x8:
                 raise ConnectionError("client closed")
 

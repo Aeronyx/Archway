@@ -15,17 +15,21 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 import mock_site                                                          # noqa: E402
-from archway import hub as hublib                                         # noqa: E402
+from archway import apclient, feed as feedlib, hub as hublib                                         # noqa: E402
 from archway.history import History                                       # noqa: E402
 from archway.httpd import HttpServer                                      # noqa: E402
 from archway.hub import Hub                                               # noqa: E402
-from tests.fakes import GAMES, FakeApServer, closed_port                                     # noqa: E402
+from tests.fakes import GAMES, FakeApServer, FakeWsServer, closed_port                                     # noqa: E402
 from tests.test_local import QuietSite, Sandbox, post                               # noqa: E402
 
 
 def item_send(sender: int, receiver: int, item: int, location: int) -> dict:
     return {"cmd": "PrintJSON", "type": "ItemSend", "receiving": receiver, "item": {"item": item, "location": location, "player": sender, "flags": 1},
             "data": [{"type": "player_id", "text": str(sender)}, {"text": " sent "}, {"type": "item_id", "text": str(item), "player": receiver}]}
+
+
+async def hang_up(_conn) -> None:
+    """A server that is on its way down."""
 
 
 class Files(Sandbox):
@@ -79,6 +83,54 @@ class Rooms(Sandbox, unittest.IsolatedAsyncioTestCase):
             self.assertEqual(again.snapshot()["items"]["Ann"]["count"], 1)
             ids = [entry["id"] for entry in again.feed.entries]
             self.assertEqual(ids, sorted(set(ids)))
+
+    async def live(self, server: FakeApServer) -> Hub:
+        hub = self.hub(server.port)
+        hub.config.room["seed"] = server.seed
+        await hub.feed_connect()
+        await self.until(lambda: hub.feed.view()["state"] == "connected" and server.connections)
+        return hub
+
+    async def test_a_lost_connection_comes_back_by_itself(self) -> None:
+        with mock.patch.object(feedlib, "RETRY_SECONDS", (0.02,)):
+            async with FakeApServer() as server, FakeApServer() as moved, FakeWsServer(hang_up) as down:
+                hub = await self.live(server)
+                lost = mock.Mock()
+                hub.feed.on_lost = lost
+                right, hub.feed.address = hub.feed.address, f"127.0.0.1:{down.port}"
+                server.connections[0].writer.close()
+                await self.until(lambda: lost.call_count >= 2)                                   # far more than three attempts
+                self.assertEqual(hub.feed.view()["state"], "connecting")                         # not given up
+                hub.feed.address = right
+                await self.until(lambda: hub.feed.view()["state"] == "connected" and server.connections)
+                await server.broadcast([item_send(1, 2, 2, 10)])
+                await self.until(lambda: len(hub.feed.entries) == 1)
+
+                hub.feed.on_lost = lambda: hub._spawn(hub._adopt_address(f"127.0.0.1:{moved.port}"))      # the room moved
+                hub.feed.address = f"127.0.0.1:{down.port}"
+                server.connections[0].writer.close()
+                await self.until(lambda: moved.connections)
+
+    async def test_a_server_that_went_silent_is_noticed(self) -> None:
+        with mock.patch.multiple(apclient, PING_SECONDS=0.05, SILENT_SECONDS=0.2), mock.patch.object(feedlib, "RETRY_SECONDS", (0.02,)):
+            async with FakeApServer() as server:
+                hub = await self.live(server)
+                first = hub.feed.sessions["Ann"]
+                await asyncio.sleep(0.6)
+                self.assertIs(hub.feed.sessions["Ann"], first)                                   # quiet, but it answers pings
+                with mock.patch("tests.fakes.Conn.send_frame", mock.AsyncMock()):                # still there, says nothing
+                    await self.until(lambda: hub.feed.sessions["Ann"] is not first)
+                await self.until(lambda: hub.feed.view()["state"] == "connected")
+
+    async def test_another_room_on_the_port_is_not_logged_in_to(self) -> None:
+        with mock.patch.object(feedlib, "RETRY_SECONDS", (0.02,)):
+            async with FakeApServer() as server, FakeApServer(seed="strangers") as other:
+                hub = await self.live(server)
+                hub.feed.on_lost = lost = mock.Mock()
+                hub.feed.address = f"127.0.0.1:{other.port}"
+                server.connections[0].writer.close()
+                await self.until(lambda: lost.called)
+                self.assertEqual(other.received, [])
 
     async def test_each_multiworld_has_its_own_history(self) -> None:
         async with FakeApServer(seed="one") as one, FakeApServer(seed="two") as two:

@@ -15,6 +15,7 @@ import hashlib
 import os
 import ssl
 import struct
+import time
 import zlib
 from typing import Optional, Union
 from urllib.parse import urlsplit
@@ -53,6 +54,7 @@ class WebSocket:
         self._max_size = max_size
         self._send_lock = asyncio.Lock()
         self._closed = False
+        self.heard = time.monotonic()         # when the peer last sent anything, a pong included
         self.compressed = compressed
 
     # ------------------------------------------------------------------ connect
@@ -139,6 +141,7 @@ class WebSocket:
                 raise WebSocketError("frame larger than the allowed message size")
             key = await self._reader.readexactly(4) if b2 & 0x80 else b""
             payload = await self._reader.readexactly(length) if length else b""
+            self.heard = time.monotonic()
         except (asyncio.IncompleteReadError, ConnectionError, ssl.SSLError, OSError) as exc:
             self._closed = True
             raise ConnectionClosed(1006, str(exc) or exc.__class__.__name__) from exc
@@ -226,6 +229,11 @@ class WebSocket:
             self._writer.close()
         except Exception:
             pass
+
+    def abort(self) -> None:
+        """The peer is gone without saying so: drop the connection, so that recv() ends."""
+        self._closed = True
+        self._writer.transport.abort()
 
     @property
     def closed(self) -> bool:
