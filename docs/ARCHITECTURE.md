@@ -301,7 +301,8 @@ To the player a room is a multiworld. The side has two levels: the list of multi
 
 ## Yaml maker
 
-- `archway/data/options/<profile id>.json` holds each game's options, exported from Archipelago with `tools/build_options.py`. Run that again when a world is updated. Players need neither Archipelago nor the world to make a yaml.
+- `archway/data/options/<id>.json` holds each game's options, exported from a copy of Archipelago with `tools/build_options.py`: every world installed there, about 100. `index.json` lists them, and each is read when it is needed. Run the tool again when a world is updated. Players need neither Archipelago nor the world to make a yaml.
+- `worldfile.py` reads the options of any other game out of its `.apworld`. A world is a program from the internet, so nothing of it is run or imported: its text is parsed and only plain values are worked out, with limits on size and time. An option that needs more is named on the page as "not on this form", and a list of allowed names that cannot be told is left unchecked and marked so. Checked against Archipelago itself on 19 custom worlds: about 1,000 options, none read wrong, 8 left to the file. The results are kept in `archway-options/` next to the settings file. A world file with only compiled code cannot be read.
 - `yamltext.py` reads and writes the YAML 1.1 that Archipelago reads, without PyYAML. It refuses what it does not support rather than guess.
 - `yamls.py` checks values against the options. What the form cannot show in an opened yaml (weights, triggers, item links) is written back as it was; comments are lost.
 - Yamls are saved in `archway-yamls/` next to the settings file. A yaml opened from elsewhere is never changed.

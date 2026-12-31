@@ -1,13 +1,14 @@
-"""Refresh archway/data/options/: the yaml options of every game with a built-in profile.
+"""Refresh archway/data/options/: the yaml options of every game the yaml maker knows.
 
     python tools/build_options.py <Archipelago folder>
 
-The folder needs the worlds of those games. A small world is put in its custom_worlds
+Takes every world in the folder. Games it does not have stay as they are. A small world is put in its custom_worlds
 to read them, and taken out again. Best done on a copy, not on the one you play with.
 Run it when a world is updated, or the yaml maker keeps offering the old options.
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -31,8 +32,8 @@ def main(folder: str) -> int:
         try:
             with zipfile.ZipFile(helper, "w") as archive:
                 archive.write(os.path.join(ROOT, "tools", "option_export", "__init__.py"), "option_export/__init__.py")
-            subprocess.run([os.path.join(folder, "ArchipelagoLauncher.exe"), "Archway Option Export", "--", target, *games],
-                           cwd=folder, timeout=90, check=False)
+            subprocess.run([os.path.join(folder, "ArchipelagoLauncher.exe"), "Archway Option Export", "--", target],
+                           cwd=folder, timeout=150, check=False)
         finally:
             os.unlink(helper)
         with open(target, encoding="utf-8") as handle:
@@ -42,12 +43,24 @@ def main(folder: str) -> int:
         return 1
     out = os.path.join(ROOT, "archway", "data", "options")
     os.makedirs(out, exist_ok=True)
+    for game, problem in result["problems"].items():
+        print(f"left out {game}: {problem.strip().splitlines()[-1]}")
+    index_path = os.path.join(out, "index.json")
+    index = {}
+    if os.path.exists(index_path):
+        with open(index_path, encoding="utf-8") as handle:
+            index = json.load(handle)
     for game, data in result["games"].items():
-        path = os.path.join(out, games[game] + ".json")
+        name = games.get(game) or re.sub(r"[^a-z0-9]+", "_", game.lower()).strip("_")
+        index[name] = {"game": game, "version": data["version"]}
+        path = os.path.join(out, name + ".json")
         with open(path, "w", encoding="utf-8", newline="\n") as handle:
             json.dump({**data, "archipelago": result["archipelago"]}, handle, ensure_ascii=False, separators=(",", ":"))
             handle.write("\n")
-        print(f"{game} {data['version']}: {len(data['options'])} options, {os.path.getsize(path) // 1024} KB")
+    with open(index_path, "w", encoding="utf-8", newline="\n") as handle:
+        lines = [f"{json.dumps(name)}:{json.dumps(index[name], ensure_ascii=False)}" for name in sorted(index)]
+        handle.write("{\n" + ",\n".join(lines) + "\n}\n")
+    print(f"{len(result['games'])} games, {len(index)} known")
     return 0
 
 

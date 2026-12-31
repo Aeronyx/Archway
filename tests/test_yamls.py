@@ -21,7 +21,10 @@ class Options(unittest.TestCase):
     def test_every_game_with_a_profile_has_options(self) -> None:
         profiles = Profiles().load_builtin()
         games = {game: key for key in BUILTIN for game in profiles.all[key]["ap_games"]}
-        self.assertEqual({data["game"]: key for key, data in BOOK.games.items()}, games)
+        known = {data["game"]: key for key, data in BOOK.games.items()}
+        self.assertEqual({game: known.get(game) for game in games}, games)
+        self.assertGreaterEqual(len(known), 100)
+        self.assertEqual({entry["game"]: entry["version"] for entry in BOOK.catalog()}, {data["game"]: data["version"] for data in BOOK.games.values()})
 
     def test_every_default_and_preset_fits_the_form(self) -> None:
         for data in BOOK.games.values():
@@ -51,6 +54,13 @@ class Options(unittest.TestCase):
                             ("local_items", ["No Such Item"]), ("death_link", None), ("death_link", [])):
             with self.assertRaises(ValueError, msg=(name, value)):
                 yamls.normal(mario, name, value)
+
+
+    def test_groups_of_items_cannot_be_started_with(self) -> None:
+        data = BOOK.games["dark_souls_iii"]
+        self.assertEqual(yamls.normal(data, "local_items", ["Rings"]), ["Rings"])
+        with self.assertRaises(ValueError):
+            yamls.normal(data, "start_inventory", {"Rings": 1})
 
 
 class Files(unittest.TestCase):

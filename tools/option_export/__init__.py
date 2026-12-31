@@ -1,7 +1,7 @@
 """Runs inside Archipelago, put there for a moment by tools/build_options.py: writes the yaml
-options of the asked-for games to a JSON file.
+options of the asked-for games, or of every installed one, to a JSON file.
 
-    ArchipelagoLauncher.exe "Archway Option Export" -- <output.json> <game> [<game> ...]
+    ArchipelagoLauncher.exe "Archway Option Export" -- <output.json> [<game> ...]
 """
 import inspect
 import json
@@ -43,7 +43,8 @@ def _option(cls, group):
     if kind == "Toggle":
         data["default"] = bool(cls.default) if not isinstance(cls.default, str) else cls.default
     if kind in ("OptionSet", "OptionList", "OptionCounter", "OptionDict"):
-        data["keys"] = _plain(list(getattr(cls, "valid_keys", []) or []))
+        keys = getattr(cls, "valid_keys", []) or []
+        data["keys"] = _plain(keys if isinstance(keys, (set, frozenset)) else list(keys))
         data["names"] = "items" if getattr(cls, "verify_item_name", False) else \
             "locations" if getattr(cls, "verify_location_name", False) else ""
         for limit in ("min", "max"):
@@ -64,18 +65,22 @@ def _world(cls):
         "groups": ["Game Options", *[name for name in order if name != "Game Options"]],
         "options": shown, "presets": _plain(getattr(cls.web, "options_presets", {}) or {}),
         "items": sorted({*cls.item_name_to_id, *cls.item_name_groups}),
+        "item_groups": sorted({*cls.item_name_groups} - {*cls.item_name_to_id}),       # not taken where items are counted
         "locations": sorted({*cls.location_name_to_id, *getattr(cls, "location_name_groups", {})}),
     }
 
 
 def export(target, *games):
-    result = {"games": {}}
+    result = {"games": {}, "problems": {}}
     try:
         import Utils
         from worlds.AutoWorld import AutoWorldRegister
         result["archipelago"] = Utils.__version__
-        for game in games:
-            result["games"][game] = _world(AutoWorldRegister.world_types[game])
+        for game in games or [name for name, cls in AutoWorldRegister.world_types.items() if not cls.hidden]:
+            try:
+                result["games"][game] = _world(AutoWorldRegister.world_types[game])
+            except Exception:
+                result["problems"][game] = traceback.format_exc()
     except Exception:
         result["error"] = traceback.format_exc()
     with open(target + ".tmp", "w", encoding="utf-8") as handle:

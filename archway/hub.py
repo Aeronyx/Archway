@@ -254,7 +254,7 @@ class Hub:
     @property
     def book(self) -> "yamls.OptionBook":
         if self._book is None:
-            self._book = yamls.OptionBook()
+            self._book = yamls.OptionBook(os.path.join(os.path.dirname(self.config.path), "archway-options"))
         return self._book
 
     @property
@@ -1189,6 +1189,22 @@ class Hub:
                 raise HttpError(404, "no options for that game")
             return json_response(data)
 
+        async def yaml_world(request: Request) -> Response:
+            """Learn a game's options from its world file, or forget them again."""
+            body = request.json()
+            if body.get("remove"):
+                self.book.remove(str(body["remove"]))
+                return json_response({"removed": True})
+            path = str(body.get("path", ""))
+            if not path.lower().endswith(".apworld"):
+                raise HttpError(400, "Choose an .apworld file.", "input")
+            try:
+                return json_response(await asyncio.to_thread(self.book.add, path))
+            except yamls.YamlProblem as exc:
+                raise HttpError(409, str(exc), "file") from exc
+            except OSError as exc:
+                raise HttpError(500, f"Could not keep the options: {exc}") from exc
+
         async def yaml_open(request: Request) -> Response:
             return json_response(await asyncio.to_thread(self.yaml_open, str(request.json().get("path", ""))))
 
@@ -1332,6 +1348,7 @@ class Hub:
         server.add("POST", r"/api/games/([a-z0-9\-]+)/art", game_art_set)
         server.add("GET", "/api/yaml", yaml_list)
         server.add("GET", r"/api/yaml/options/([a-z0-9_]+)", yaml_options)
+        server.add("POST", "/api/yaml/world", yaml_world)
         server.add("POST", "/api/yaml/open", yaml_open)
         server.add("POST", "/api/yaml/save", yaml_save)
         server.add("POST", "/api/yaml/folder", yaml_folder)

@@ -1293,7 +1293,7 @@ function fillItems(top) {
 // ---------------------------------------------------------------- yamls
 // The yaml maker. Its page is redrawn only by what is done on it, never by news from the room,
 // so nothing typed is lost.
-const Y = { list: null, edit: null, saved: null };
+const Y = { list: null, edit: null, saved: null, find: '' };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 async function loadYamls() {
@@ -1327,12 +1327,37 @@ const showYamlFolder = () => attempt(() => api('POST', '/api/yaml/folder'));
 
 function renderYamlList() {
   const { games, files } = Y.list;
-  const select = h('select', { 'aria-label': 'Game', class: 'grow' }, games.map((game) => h('option', { value: game.id }, game.game)));
+  const table = h('table', {}, h('tbody', {}, games.map((game) => h('tr', { 'data-find': game.game.toLowerCase() },
+    h('td', {}, game.game, game.own ? h('span', { class: 'muted small' }, ` from your world file${game.version === '0.0.0' ? '' : `, ${game.version}`}`) : null),
+    h('td', { class: 'tight' }, game.own ? h('button', { class: 'link', type: 'button', 'aria-label': `Remove ${game.game}`, onclick: async () => {
+      if (await attempt(() => api('POST', '/api/yaml/world', { remove: game.id }), 'Removed')) loadYamls();
+    } }, 'Remove') : null),
+    h('td', { class: 'tight' }, h('button', { type: 'button', 'aria-label': `New yaml for ${game.game}`, onclick: () => startYaml(game.id) }, 'Create'))))));
+  const none = h('div', { class: 'row muted', hidden: true }, 'Not in the list. If you have the game\u2019s world file (.apworld), add it and Archway reads the options from it.');
+  const filter = () => {
+    const wanted = Y.find.trim().toLowerCase();
+    let hits = 0;
+    for (const row of table.querySelectorAll('tr')) { row.hidden = !row.dataset.find.includes(wanted); hits += row.hidden ? 0 : 1; }
+    none.hidden = hits > 0;
+  };
+  const addWorld = async () => {
+    const picked = await attempt(() => api('POST', '/api/pick', { kind: 'file', title: 'Choose a world file', start: '', pattern: '*.apworld' }));
+    if (!picked || !picked.path) return;
+    const added = await attempt(() => api('POST', '/api/yaml/world', { path: picked.path }));
+    if (!added) return;
+    say(added.known ? `Archway already knew this version of ${added.game}` : `${added.game} added`);
+    await loadYamls();
+    startYaml(added.id);
+  };
   fill($('page-yamls'), h('div', { class: 'settings' },
     Y.saved ? h('div', { class: 'row saved' }, h('span', { class: 'good grow' }, `Saved ${Y.saved}. Send it to whoever hosts.`),
       h('button', { class: 'primary', type: 'button', onclick: showYamlFolder }, 'Show in folder')) : null,
     h('h2', {}, 'New yaml'),
-    h('div', { class: 'row' }, select, h('button', { class: 'primary', type: 'button', onclick: () => startYaml(select.value) }, 'Create')),
+    h('div', { class: 'row' }, h('input', { type: 'text', class: 'grow', value: Y.find, placeholder: `Find one of ${games.length} games`, 'aria-label': 'Find a game', autocomplete: 'off', spellcheck: 'false',
+      oninput: (event) => { Y.find = event.target.value; filter(); },
+      onkeydown: (event) => { const rows = [...table.querySelectorAll('tr:not([hidden])')]; if (event.key === 'Enter' && rows.length === 1) rows[0].querySelector('td:last-child button').click(); } }),
+    S.state.app.can_browse ? h('button', { type: 'button', onclick: addWorld }, 'Add a world file') : null),
+    h('div', { class: 'games' }, table, none),
     h('h2', {}, 'Your yamls'),
     files.length ? h('table', {}, h('tbody', {}, files.map((file) => h('tr', {}, h('td', {}, file.name),
       h('td', { class: 'tight' }, h('button', { type: 'button', onclick: () => openYaml(file.path) }, 'Edit')))))) : h('div', { class: 'row muted' }, 'None yet'),
@@ -1342,6 +1367,7 @@ function renderYamlList() {
         if (picked && picked.path) openYaml(picked.path);
       } }, 'Open another yaml') : null,
       files.length ? h('button', { type: 'button', onclick: showYamlFolder }, 'Show in folder') : null)));
+  filter();
 }
 
 function leaveYaml() {
@@ -1406,8 +1432,10 @@ function optionControl(key, spec, value, change) {
 function namesControl(key, spec, change) {
   const box = h('div', { class: 'names' });
   const counts = spec.kind === 'OptionCounter';
-  const known = spec.keys.length ? spec.keys : spec.names ? Y.edit.data[spec.names] : [];
-  const list = spec.keys.length ? `names-${key}` : `names-${spec.names}`;
+  const known = spec.keys.length ? spec.keys : spec.names ? Y.edit.data[spec.names].filter((name) => !counts || !(Y.edit.data.item_groups || []).includes(name)) : [];
+  const free = !spec.keys.length && (Y.edit.data.loose || !spec.names);      // the names are not known for certain: take any
+  const own = spec.keys.length || (counts && spec.names === 'items');
+  const list = own ? `names-${key}` : `names-${spec.names}`;
   const redraw = () => {
     const value = Y.edit.values[key];
     const drop = (entry) => {
@@ -1417,15 +1445,16 @@ function namesControl(key, spec, change) {
     };
     const input = h('input', { type: 'text', list, placeholder: 'Type a name', 'aria-label': `Add to ${spec.label}`, autocomplete: 'off', class: 'grow' });
     const add = () => {
-      const entry = known.find((name) => name.toLowerCase() === input.value.trim().toLowerCase());
-      if (!input.value.trim()) return;
-      if (!entry) { say(`No such name: ${input.value}`, true); return; }
+      const typed = input.value.trim();
+      if (!typed) return;
+      const entry = known.find((name) => name.toLowerCase() === typed.toLowerCase()) || (free ? typed : '');
+      if (!entry) { say(`No such name: ${typed}`, true); return; }
       const next = counts ? { ...value, [entry]: value[entry] || Math.max(1, spec.min || 0) } : [...new Set([...value, entry])];
       change(next); redraw();
       box.querySelector('input[list]').focus();
     };
     input.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); add(); } });
-    fill(box, spec.keys.length ? h('datalist', { id: list }, known.map((name) => h('option', { value: name }))) : null,
+    fill(box, own ? h('datalist', { id: list }, known.map((name) => h('option', { value: name }))) : null,
       (counts ? Object.keys(value) : value).map((entry) => h('span', { class: 'chip' }, entry,
         counts ? h('input', { type: 'number', 'aria-label': `How many ${entry}`, value: value[entry], min: spec.min ?? 0, max: spec.max ?? null, onchange: (event) => {
           change({ ...Y.edit.values[key], [entry]: Math.round(Number(event.target.value)) || 0 });
@@ -1449,11 +1478,12 @@ function optionRow(key, spec) {
     const reset = h('button', { class: 'link small', type: 'button', onclick: () => { edit.values[key] = structuredClone(spec.default); edit.changed = true; draw(); } }, 'Reset');
     const mark = () => { reset.hidden = same(edit.values[key], spec.default); };
     const [first, ...rest] = spec.help.split('\n').filter((line) => line.trim());
-    const wide = spec.kind === 'OptionSet' || spec.kind === 'OptionCounter';
+    const wide = ['OptionSet', 'OptionCounter', 'OptionList'].includes(spec.kind);
     row.className = 'option' + (wide ? ' wide' : '');
     fill(row, h('div', { class: 'grow' }, h('div', {}, spec.label, ' ', reset),
       rest.length ? h('details', { class: 'muted small' }, h('summary', {}, first), h('div', { class: 'help' }, rest.join('\n')))
-        : first ? h('div', { class: 'muted small' }, first) : null),
+        : first ? h('div', { class: 'muted small' }, first) : null,
+      spec.open ? h('div', { class: 'muted small' }, 'Archway could not read which names are allowed here, so it cannot check them. The game\u2019s page has them.') : null),
     optionControl(key, spec, edit.values[key], (value) => { edit.values[key] = value; edit.changed = true; mark(); }));
     mark();
   };
@@ -1507,6 +1537,7 @@ function renderYamlEdit() {
         } }, h('option', { value: '' }, 'Choose'), presets.map((title) => h('option', { value: title }, title)))) : null,
       edit.extra.length || Object.keys(edit.kept).some((key) => !(key in data.options))
         ? h('div', { class: 'muted small' }, `Also kept from the file: ${[...edit.extra, ...Object.keys(edit.kept).filter((key) => !(key in data.options))].join(', ')}`) : null,
+      data.by_hand.length ? h('div', { class: 'muted small' }, `Not on this form, only in the file by hand: ${data.by_hand.join(', ')}`) : null,
       groups, none,
       h('div', { class: 'muted small' }, data.version === '0.0.0' ? `These options are the ones in Archipelago ${data.archipelago}.` : `These options are for version ${data.version} of the game's world. Your host needs the same one.`)));
 }
