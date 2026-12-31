@@ -37,6 +37,7 @@ UI_FILES = {
 }
 ROOM_FRESH_SECONDS = 20.0
 SITE_SECONDS = 60.0                 # how often the site's tracker is read while the page is open; half as often with a live log
+GAMES_SECONDS = 3.0                 # how often Archway looks which games are running
 SITE_FRESH_SECONDS = 55.0          # the site renews it once a minute: asking more often gives the same
 ROOM_OK = (roomlib.OK, roomlib.OK_UNVERIFIED)
 SHORTCUT_ABOUT = "One window for your Archipelago multiworld"
@@ -747,11 +748,35 @@ class Hub:
         self._spawn(self.refresh_devices())
         self._spawn(self.refresh_setup())
         self._spawn(self._follow_site())
+        self._spawn(self._follow_games())
         self._spawn(self._follow_updates())
         if self.config.room.get("address") or self.config.room.get("url"):
             self._spawn(self.room_check(find=False))
         if self.config.data["feed"].get("auto_connect") and self.config.games:
             self._spawn(self._auto_feed())
+
+    # ------------------------------------------------------------------ games started elsewhere
+    async def look_for_games(self) -> None:
+        """Notice a game that is running although Archway did not start it, and make the log live for it as Play does."""
+        programs = await asyncio.to_thread(system.programs)
+        for game in self.launcher.notice(programs, [g for g in self.config.games if g["id"] not in self._launching]):
+            log.info("%s is running already", game["id"])
+            self._spawn(self._join_running(game))
+
+    async def _join_running(self, game: dict) -> None:
+        """The log follows a room that is up. One that sleeps is left asleep: the player may not be playing this room."""
+        if self.config.room.get("address") or self.config.room.get("url"):
+            if (await self.room_check(find=False))["state"] in ROOM_OK and game in self.config.games \
+                    and self.feed.view()["state"] in ("off", "failed"):
+                await self._auto_feed(game["slot"])
+
+    async def _follow_games(self) -> None:
+        while not self.stop.is_set():
+            try:
+                await self.look_for_games()
+            except OSError as exc:
+                log.warning("could not look for running games: %s", exc)
+            await asyncio.sleep(GAMES_SECONDS)
 
     async def _follow_updates(self) -> None:
         await self.updater.tidy()
@@ -1014,6 +1039,8 @@ class Hub:
             key = game["id"] + (":tracker" if tracker_only else "")
             if key in self._launching:
                 raise HttpError(409, "That is already starting.", "busy")
+            if not tracker_only:
+                await self.look_for_games()
             if not tracker_only and self.launcher.running(game["id"]) and not body.get("again"):
                 raise HttpError(409, "That game is already running.", "running")
 

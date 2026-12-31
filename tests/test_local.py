@@ -26,6 +26,9 @@ from archway.profiles import Profiles                                     # noqa
 from tests.fakes import FakeApServer, closed_port                         # noqa: E402
 
 
+REAL_PROGRAMS = system.programs
+
+
 class Sandbox(unittest.TestCase):
     """A temporary folder with stand-in files for the programs a profile points at."""
 
@@ -37,6 +40,9 @@ class Sandbox(unittest.TestCase):
         self.profiles = Profiles().load_builtin()
         self.copied: list[str] = []                        # no test touches the real clipboard
         patcher = mock.patch.object(system, "copy_text", lambda text: not self.copied.append(text))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(system, "programs", lambda: {})     # nor sees the games running on this PC
         patcher.start()
         self.addCleanup(patcher.stop)
         self.asked: list[str] = []                         # nor asks the web for pictures
@@ -458,6 +464,57 @@ class PlayTests(HubSandbox, unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(hub.launcher.running("sm64"))
             await hub.shutdown()
             await server.stop()
+
+    async def test_a_game_started_elsewhere_is_noticed(self) -> None:
+        async with FakeApServer() as room:
+            self.config_.room["address"] = f"127.0.0.1:{room.port}"
+            hub = Hub(self.config_, self.profiles, ap_dir=self.ap_dir, inside_archipelago=False, cache_dir=os.path.join(self.dir, "cache"))
+            self.addAsyncCleanup(hub.shutdown)
+            server = HttpServer("tok")
+            hub.register(server)
+            port = await server.start()
+            self.addAsyncCleanup(server.stop)
+            name, open_now = os.path.basename(self.exe), {}
+            paths = {7: os.path.join(self.dir, "elsewhere", name), 8: self.exe.upper()}
+            running = lambda: [g["id"] for g in self.config_.games if hub.launcher.running(g["id"])]             # noqa: E731
+            with mock.patch.multiple(system, programs=lambda: dict(open_now), program_path=lambda pid: paths.get(pid, "")):
+                open_now.update({7: name, 9: "EmuHawk.exe"})                     # another copy of the game; some game in an emulator
+                await hub.look_for_games()
+                self.assertEqual((running(), hub.feed.wanted), ([], False))
+                open_now[8] = name
+                status, body = await post(port, "/api/games/sm64/play", {})      # looked for before anything is started
+                self.assertEqual((status, body["code"], running()), (409, "running", ["sm64"]))
+                for _ in range(100):
+                    if hub.feed.wanted:
+                        break
+                    await asyncio.sleep(0.03)
+                self.assertEqual(hub.feed.primary, "MeSM64")                      # and the log is live
+                await hub.feed.disconnect()
+                await hub.look_for_games()                                        # the player disconnected: it stays so
+                await asyncio.sleep(0.1)
+                self.assertFalse(hub.feed.wanted)
+                del open_now[8]
+                await hub.look_for_games()
+                self.assertEqual(running(), [])
+
+    def test_the_program_of_each_game(self) -> None:
+        def program(profile: str, **settings) -> str:
+            return self.launcher._program({"profile": profile, "settings": settings})
+        self.assertEqual([program(name) for name in ("skul", "tboir", "kh2", "sotn", "metroidprime", "ap_patch")],
+                         ["Skul.exe", "isaac-ng.exe", "KINGDOM HEARTS II FINAL MIX.exe", "", "", ""])
+        self.assertEqual(program("monster_sanctuary", game_exe=self.exe), self.exe)
+
+    def test_a_game_in_two_rooms_counts_once(self) -> None:
+        other = self.config_.add_room(url="")
+        other["games"] = [{"id": "again", "profile": "tboir", "slot": "Me", "settings": {}}]
+        first = [g for room in self.config_.rooms for g in room["games"] if g["id"] == "isaac"]
+        self.assertEqual(self.launcher.notice({5: "isaac-ng.exe"}, first), first)
+        self.assertEqual(self.launcher.notice({5: "isaac-ng.exe"}, other["games"]), [])
+
+    @unittest.skipUnless(system.IS_WINDOWS, "asks Windows")
+    def test_windows_tells_what_is_running(self) -> None:
+        with mock.patch.object(system, "programs", REAL_PROGRAMS):
+            self.assertEqual(system.programs()[os.getpid()].lower(), os.path.basename(system.program_path(os.getpid())).lower())
 
     async def test_browse_and_a_second_start_are_served(self) -> None:
         hub = Hub(self.config_, self.profiles, ap_dir=self.ap_dir, inside_archipelago=False,

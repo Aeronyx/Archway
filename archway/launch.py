@@ -173,6 +173,7 @@ class Session:
     uses_bridge: bool = False
     running: bool = True
     note: str = ""
+    pid: int = 0              # the game's process, for a game that Archway did not start but noticed
 
 
 class Launcher:
@@ -466,6 +467,48 @@ class Launcher:
         except OSError:
             pass
         self._bridge = None
+
+    # ------------------------------------------------------------------ games Archway did not start
+    def _program(self, game: dict) -> str:
+        """The program that is this game: a full path, or a file name, or "" if that cannot be told."""
+        profile = self.profiles.get(game.get("profile", "")) or {}
+        name = profile.get("running", (profile.get("mods") or {}).get("exe") or (profile.get("watch") or {}).get("image"))
+        if name is not None:
+            return str(name)
+        for step in profile.get("steps", []):
+            setting = _VAR.fullmatch(str(step.get("start", "")))
+            if step.get("role") == "game" and setting and setting.group(1) in profile.get("settings", {}):
+                return str(game.get("settings", {}).get(setting.group(1)) or "")
+        return ""
+
+    def notice(self, programs: dict[int, str], games: list[dict]) -> list[dict]:
+        """Take note of games that were started elsewhere (from Steam, or before Archway was), and of
+        those that have ended since. games are the ones to look for. Returns the newly found ones."""
+        ended = [s for s in self.sessions.values() if s.pid and s.pid not in programs]
+        for session in ended:
+            session.running = False
+            del self.sessions[session.game_id]
+        # the same game may be in several rooms: a program that is known to be one of them is not another
+        taken = {os.path.basename(self._program(game)).lower() for room in self.config.rooms for game in room["games"] if self.running(game["id"])}
+        found = []
+        for game in games:
+            program = self._program(game)
+            name = os.path.basename(program).lower()
+            if not name or name in taken:
+                continue
+            for pid, running in programs.items():
+                if running.lower() != name:
+                    continue
+                path = system.program_path(pid) if program != os.path.basename(program) else ""
+                if path and os.path.normcase(os.path.abspath(path)) != os.path.normcase(os.path.abspath(program)):
+                    continue                           # another program of that name
+                self.sessions[game["id"]] = Session(game_id=game["id"], pid=pid)
+                taken.add(name)
+                found.append(game)
+                break
+        if ended or found:
+            self._changed()
+        return found
 
     def running(self, game_id: str) -> bool:
         session = self.sessions.get(game_id)

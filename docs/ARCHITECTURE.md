@@ -19,7 +19,7 @@ Remaining checks are left to PopTracker and the web tracker. A version with its 
 2. **One source of truth for the room.** The address lives in one settings file. Anything that keeps its own copy (a patch file, a client's address bar) is written from it.
 3. **Games are data.** Everything about starting a game is a JSON profile. Supporting a new game should mean writing a profile.
 4. **The room link is the root.** From the room page link come the current port, the slots and their games, and a way to wake the room.
-5. **Never log in unasked.** Checking the room reads the server's public greeting and sends nothing. A slot is only logged in when the player presses Play (the game logs it in too), connects the feed or sends a command, because the rest of the room sees that.
+5. **Never log in unasked.** Checking the room reads the server's public greeting and sends nothing. A slot is only logged in when the player presses Play or is already in the game (the game logs it in too), connects the feed or sends a command, because the rest of the room sees that.
 6. **Standard library only.** No packages to install, and the same code runs inside Archipelago's bundled Python.
 7. **One window, nothing left behind.** Archway exits a few seconds after its window closes, and its window closes if Archway exits. It never closes a program it did not start.
 8. **Familiar words and colours.** Slots, hints, `!commands`, and the item and player colours players already know.
@@ -185,7 +185,7 @@ Built in: `sm64ex`, `sotn`, `tboir`, and two generic ones, `ap_patch` (any game 
 
 Problems stop a launch (a required path missing). Warnings do not (tracker switched on but not found).
 
-A session lasts until the profile's `watch` says the game is gone. While it lasts the row says "Running" and Play is off; "Start again" in the menu overrides that. The controller bridge is closed when the session ends, but only if Archway started it and no other running game still uses it.
+A session lasts until the profile's `watch` says the game is gone. While it lasts the row says "Running" and Play is off; "Start again" in the menu overrides that. A game that Archway did not start (from Steam, or before Archway was opened or updated) is noticed too: every three seconds `Launcher.notice` compares the running programs with those of the games in the shown room. It then counts as running, and the log goes live if the room is up. The program is the profile's `running`, else that of its `mods`, its `watch` or its game step. Games played in an emulator are not noticed, since the emulator alone does not tell which game it is. The controller bridge is closed when the session ends, but only if Archway started it and no other running game still uses it.
 
 ## Mod managers
 

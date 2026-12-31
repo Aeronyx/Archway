@@ -24,6 +24,9 @@ support for a game should mean writing a profile, not code.
                          {"folder": ..., "needs": ..., "exe": ..., "steam": ...}
     after                what is left for the player to do once it has started, in a few words
     watch                how to tell the game has ended: {"step": 0} or {"image": "EmuHawk.exe"}
+    running              the game's program, to notice a game Archway did not start: "Game.exe". Only needed
+                         where it is not the program of the "mods", the "watch" or the game's step;
+                         "" for a program that plays other games too, such as an emulator
     tracker              {"kind": "poptracker", "pack": uid, "variant": name, "window_title": prefix}
                          or {"kind": "builtin", "label": "..."}
     setup                the checklist of what the game needs, see setup.py; a built-in profile has
