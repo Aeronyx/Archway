@@ -75,7 +75,7 @@ const S = {
   players: null, picked: new Set(), playersAsked: false, rawConfig: null, menuAnchor: null, roomNote: null,
   tab: 'log', slot: '', feedState: '', entries: [], unread: 0, allHistory: false, log: null, limit: 500, newSince: 0, onlyMine: false, older: false,
   hintSort: ['status', true], showFound: false, updating: false,
-  items: null, itemFind: '', itemsOpen: {}, spend: '', noSide: localStorage.getItem('archway-side') === 'off',
+  checks: null, checkFind: '', checksOpen: {}, items: null, itemFind: '', itemsOpen: {}, spend: '', noSide: localStorage.getItem('archway-side') === 'off',
 };
 const $ = (id) => document.getElementById(id);
 
@@ -213,7 +213,7 @@ function handle(message) {
   const st = S.state;
   if (message.type === 'hello') {
     if (S.state && S.state.room.id !== message.state.room.id) {      // another room: nothing carries over
-      Object.assign(S, { game: '', setups: {}, players: null, who: null, adding: false, picked: new Set(), playersAsked: false, unread: 0, slot: '', items: null, itemFind: '', log: null, newSince: 0 });
+      Object.assign(S, { game: '', setups: {}, players: null, who: null, adding: false, picked: new Set(), playersAsked: false, unread: 0, slot: '', checks: null, items: null, itemFind: '', log: null, newSince: 0 });
     }
     S.state = message.state;
     S.entries = message.state.entries || [];
@@ -248,6 +248,7 @@ function handle(message) {
       // Every check changes the counts, which only Hints shows: the log is not drawn again for them.
       const same = before.state === st.feed.state && before.primary === st.feed.primary;
       if (viewing('hints') || viewing('items') || (viewing('log') && !same)) renderPage();
+      if (viewing('checks') && !same) { renderPage(); openChecks(); }
       break;
     }
     case 'feed_entry':
@@ -258,6 +259,7 @@ function handle(message) {
     case 'site': st.site = message.site; renderSide(); if (viewing('log')) loadLog().then(() => seen(false)); if (viewing('items')) loadItems(); break;
     case 'hints': st.hints = message.hints; if (viewing('hints')) renderPage(); if (viewing('items')) loadItems(); break;
     case 'items': st.items = message.items; if (viewing('items')) loadItems(); break;
+    case 'checks': if (message.checks.slot === S.slot) { S.checks = message.checks; if (viewing('checks')) fillChecks(); } break;
     case 'update': st.update = message.update; renderSide(); if (S.page === 'settings') renderPage(); break;
     case 'settings': st.settings = message.settings; if (S.page === 'settings') renderPage(); break;
     case 'toast': say(message.text, message.level !== 'info'); break;
@@ -291,6 +293,7 @@ function show(page, options) {
   if (page === 'game') loadSetup(currentGame());
   if (viewing('log')) { S.limit = LINES; openLog(); }
   if (page === 'archipelago') loadItems();
+  if (viewing('checks')) openChecks();
 }
 
 // The Archipelago page can have the window to itself, for a log on a second monitor. Only there: every
@@ -960,16 +963,17 @@ function renderArchipelago() {
   refill(page, S.tab,
     h('div', { class: 'tabs' },
       h('button', { type: 'button', class: 'side', title: S.noSide ? 'Show games' : 'Hide games', 'aria-label': S.noSide ? 'Show games' : 'Hide games', onclick: toggleSide }, S.noSide ? '\u00bb' : '\u00ab'),
-      h('nav', { 'aria-label': 'Views' }, tab('log', 'Log'), tab('items', 'Items'), tab('hints', 'Hints')), h('span', { class: 'grow' }),
+      h('nav', { 'aria-label': 'Views' }, tab('log', 'Log'), tab('items', 'Items'), tab('checks', 'Checks'), tab('hints', 'Hints')), h('span', { class: 'grow' }),
       h('span', { class: 'muted' }, feed.state === 'connected' ? 'Live' : feed.state === 'connecting' ? '' : site.multiworld ? 'Updates once a minute' : ''),
-      slots.length > 1 ? h('select', { 'aria-label': 'Slot', value: S.slot, onchange: (event) => { S.slot = event.target.value; event.target.blur(); renderPage(); loadItems(); } },
+      slots.length > 1 ? h('select', { 'aria-label': 'Slot', value: S.slot, onchange: (event) => { S.slot = event.target.value; event.target.blur(); renderPage(); loadItems(); if (viewing('checks')) openChecks(); } },
         slots.map((slot) => h('option', { value: slot }, slot))) : null,
       h('button', { type: 'button', disabled: !S.slot, onclick: () => attempt(() => api('POST', joined ? '/api/feed/disconnect' : '/api/feed/connect', { slot: S.slot })) },
         feed.state === 'connecting' ? 'Connecting\u2026' : joined ? 'Disconnect' : 'Connect'),
       site.multiworld ? h('button', { type: 'button', onclick: () => openLink(site.multiworld) }, 'Web tracker') : null),
-    S.tab === 'log' ? [h('div', { id: 'log' }), commandLine()] : S.tab === 'items' ? itemsView() : hintsView());
+    S.tab === 'log' ? [h('div', { id: 'log' }), commandLine()] : S.tab === 'items' ? itemsView() : S.tab === 'checks' ? checksView() : hintsView());
   if (S.tab === 'log') { S.unread = 0; fillLog(true); }
   if (S.tab === 'items') fillItems(top);
+  if (S.tab === 'checks') fillChecks();
 }
 
 // ---------------------------------------------------------------- autofill
@@ -1316,6 +1320,112 @@ function fillItems(top) {
     titles.map(group),
     !wanted.length ? h('p', { class: 'muted' }, !find ? '' : list.items.length ? 'No item with that name' : 'Connect to see the items of this game') : null);
   box.scrollTop = scrollTop;
+}
+
+// ---------------------------------------------------------------- checks
+// What the slot can reach now, from Universal Tracker, which runs hidden inside Archipelago.
+let checksAsked = 0;
+
+async function openChecks(again) {
+  const { slot } = S;
+  if (!slot) return;
+  checksAsked += 1;
+  const mine = checksAsked;
+  const result = await attempt(() => api('POST', '/api/checks', { slot, again: !!again }));
+  if (!result || mine !== checksAsked || slot !== S.slot) return;
+  S.checks = result;
+  if (viewing('checks')) fillChecks();
+}
+
+function checksView() {
+  return [h('div', { class: 'bar' }, h('span', { id: 'checks-count' }), h('span', { class: 'grow' }),
+    h('input', { type: 'text', class: 'find', value: S.checkFind, placeholder: 'Find a check', 'aria-label': 'Find a check', autocomplete: 'off', oninput: (event) => { S.checkFind = event.target.value; fillChecks(); } }),
+    h('button', { class: 'more', type: 'button', 'aria-label': 'More', onclick: (event) => openMenu(event.currentTarget, [
+      ['Choose the yaml', chooseTrackerYaml], ['Start the tracker again', () => { S.checks = null; fillChecks(); openChecks(true); }],
+      ['About Universal Tracker', () => openLink('https://github.com/FarisTheAncient/Archipelago/releases?q=Tracker')]]) }, '\u22ef')),
+  h('div', { class: 'scroll items', id: 'checks' })];
+}
+
+async function chooseTrackerYaml() {
+  const picked = await attempt(() => api('POST', '/api/pick', { kind: 'file', title: `The yaml ${S.slot} was generated with`, start: '', pattern: '*.yaml' }));
+  if (!picked || !picked.path) return;
+  const result = await attempt(() => api('POST', '/api/checks/yaml', { slot: S.slot, path: picked.path }));
+  if (result) { S.checks = result; fillChecks(); }
+}
+
+async function setUpTracker(event) {
+  event.target.disabled = true;
+  event.target.textContent = 'Getting it\u2026';
+  if (await attempt(() => api('POST', '/api/checks/setup'), 'Universal Tracker is in Archipelago')) S.checks = null;
+  fillChecks();
+  openChecks(true);
+}
+
+// What is in the way, and the button that helps.
+function trackerProblem(view) {
+  const button = (label, onclick, main) => h('button', { type: 'button', class: main ? 'primary' : '', onclick }, label);
+  const again = button('Try again', () => { S.checks = null; fillChecks(); openChecks(true); });
+  const details = view.detail ? h('details', { class: 'muted small' }, h('summary', {}, 'Details'), h('pre', {}, view.detail)) : null;
+  const say_ = (text, ...buttons) => h('div', { class: 'start' }, h('p', {}, text), h('div', { class: 'row wrap' }, buttons), details);
+  switch (view.problem) {
+    case 'setup': return say_('This page shows which checks you can reach right now, for nearly every game. It uses Universal Tracker, a free add-on for Archipelago. Archway gets it from its page on GitHub and puts it in your Archipelago; you never have to open it.',
+      button('Set it up', setUpTracker, true));
+    case 'world': return say_(`Your Archipelago does not have the world of ${view.game}. The tracker needs the version your multiworld was generated with.`,
+      view.own_world ? button('Put it in Archipelago', async () => { if (await installWorld({ profile: view.own_world })) { await api('POST', '/api/checks/restart').catch(() => null); openChecks(true); } }, true)
+        : button('Find it under Games', () => { L.key = ''; L.find = view.game; show('library'); }, true), again);
+    case 'yaml': return say_(`${view.game} does not tell the tracker how it was generated, so it needs your yaml. Archway found none for ${view.slot}.`, button('Choose the yaml', chooseTrackerYaml, true), again);
+    case 'refused': return say_(`The author of ${view.game} has switched the tracker off for this game, or for the options you chose.`);
+    case 'generate': return say_(`The tracker could not rebuild ${view.slot}. Usually the yaml is not the one it was generated with, or the world is another version.`, button('Choose the yaml', chooseTrackerYaml, true), again);
+    default: return say_('The tracker stopped.', again);
+  }
+}
+
+function fillChecks() {
+  const box = $('checks');
+  if (!box) return;
+  const view = S.checks && S.checks.slot === S.slot ? S.checks : null;
+  const count = $('checks-count');
+  fill(count);
+  if (!view) { fill(box, h('p', { class: 'muted' }, 'Loading\u2026')); return; }
+  if (view.state === 'problem') { fill(box, trackerProblem(view)); return; }
+  if (view.state === 'offline') { fill(box, h('p', {}, 'The tracker follows your slot while it is connected. ', connectAs())); return; }
+  if (view.state !== 'ready') { fill(box, h('p', { class: 'muted' }, 'Starting the tracker. The first time takes a moment, because Archipelago loads all its games.')); return; }
+  fill(count, h('b', {}, view.reach.length), ' to do now', h('span', { class: 'muted' }, `, ${view.done} of ${view.total} done`));
+  const find = S.checkFind.trim().toLowerCase();
+  const fits = (check) => !find || check.name.toLowerCase().includes(find) || check.region.toLowerCase().includes(find);
+  const reach = view.reach.filter(fits);
+  const cell = (check, region) => h('div', { class: 'cell' }, h('div', { class: 'grow' }, place(check.name), region && readable && check.region && check.region !== check.name ? h('span', { class: 'note-line' }, check.region) : null,
+    check.hint ? h('div', { class: 'where' }, 'has ', thing(check.hint.item, check.hint.flags), ' for ', person(check.hint.for)) : null));
+  const section = (id, title, checks, shown, region) => (checks.length ? h('details', { open: find ? true : S.checksOpen[id] === undefined ? shown : S.checksOpen[id],
+    ontoggle: (event) => { if (!S.checkFind.trim()) S.checksOpen[id] = event.target.open; } },
+  h('summary', {}, title, h('span', { class: 'count' }, checks.length)), h('div', { class: 'cells' }, checks.map((check) => cell(check, region)))) : null);
+  const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });
+  const wanted = reach.filter((check) => check.hint && check.hint.flags & 1);
+  // By the game's own regions, or by how the names begin where it has a region for nearly every check.
+  const by = (key) => {
+    const found = new Map();
+    for (const check of [...reach].sort(byName)) found.set(key(check), [...(found.get(key(check)) || []), check]);
+    return found;
+  };
+  const useful = (groups) => groups.size > 1 && groups.size <= Math.max(3, reach.length * 0.6);
+  const readable = reach.filter((check) => /_|[a-z][A-Z]/.test(check.region)).length < reach.length / 2;
+  const regions = [by((check) => check.region), by((check) => (/^(.+?)(?: - |: )/.exec(check.name) || ['', ''])[1])].find((groups, at) => useful(groups) && (at || readable)) || new Map();
+  const grouped = regions.size > 0;
+  const top = box.scrollTop;
+  const notes = [
+    view.goal ? h('p', { class: 'good' }, 'You have everything you need to finish your goal.') : null,
+    view.unsure.length ? h('p', { class: 'warn' }, `Your yaml left these to chance, and the game does not tell what came out: ${view.unsure.join(', ')}. The list may be off.`) : null,
+    view.unknown ? h('p', { class: 'warn' }, `The tracker does not know ${view.unknown} of your open checks. `, view.same_world ? 'Your yaml may not be the one you were generated with. ' : 'Your Archipelago has another version of this world. ',
+      h('button', { type: 'button', class: 'link', onclick: chooseTrackerYaml }, 'Choose the yaml')) : view.same_world ? null : h('p', { class: 'warn' }, 'Your Archipelago has another version of this world than the room, so the list may be off.')];
+  fill(box, notes,
+    section('wanted', 'Somebody needs these', wanted.sort(byName), true, true),
+    grouped ? [...regions].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })).map(([region, checks]) => section(`r|${region}`, region || 'Elsewhere', checks, true, false))
+      : section('reach', 'You can do these now', [...reach].sort(byName), true, true),
+    reach.length || find ? null : h('p', {}, 'Nothing to do right now. You are waiting for items from others.'),
+    section('tricks', 'Only with tricks the logic does not count on', view.tricks.filter(fits).sort(byName), false, true),
+    section('later', 'Not yet', view.later.filter(fits), false, false),
+    h('p', { class: 'muted small' }, `Worked out by Universal Tracker ${view.tracker}`));
+  box.scrollTop = top;
 }
 
 // ---------------------------------------------------------------- games

@@ -432,8 +432,14 @@ class Library:
                     raise
         raise AssertionError
 
-    def get_link(self, link: str, entry: Optional[dict] = None, file: str = "") -> dict:
-        release, asset = self.newest(link, entry["name"] if entry else "", file)
+    def fetch(self, link: str, name: str, file: str) -> str:
+        """The newest release of one file, for something that is not a game. Returns where it was put."""
+        _release, asset = self.newest(link, name, file)
+        path = os.path.join(self.folder, "worlds", ".new-" + file)
+        self._download(asset, path)
+        return path
+
+    def _download(self, asset: dict, path: str) -> None:
         address = str(asset.get("browser_download_url", ""))
         if not address.startswith("https://github.com/"):
             raise LibraryProblem("That download is not on GitHub.")
@@ -441,10 +447,14 @@ class Library:
         digest = str(asset.get("digest") or "")
         if digest.startswith("sha256:") and hashlib.sha256(content).hexdigest() != digest[7:]:
             raise LibraryProblem("The download was damaged. Try again.")
-        temp = os.path.join(self.folder, "worlds", ".new.apworld")
-        os.makedirs(os.path.dirname(temp), exist_ok=True)
-        with open(temp, "wb") as handle:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as handle:
             handle.write(content)
+
+    def get_link(self, link: str, entry: Optional[dict] = None, file: str = "") -> dict:
+        release, asset = self.newest(link, entry["name"] if entry else "", file)
+        temp = os.path.join(self.folder, "worlds", ".new.apworld")
+        self._download(asset, temp)
         try:
             return self.take(temp, entry, {"link": link, "asset": asset["name"], "release": str(release.get("name") or release.get("tag_name") or ""), "tag": str(release.get("tag_name") or ""), "page": str(release.get("html_url") or "")})
         finally:

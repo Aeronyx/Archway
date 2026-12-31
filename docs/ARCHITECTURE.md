@@ -310,6 +310,15 @@ To the player a room is a multiworld. The side has two levels: the list of multi
 
 Everything is fetched only when the player presses a button, apart from a look for newer releases when a game's page is opened, at most every six hours. A download is checked against the digest GitHub gives. Archway puts a world file in `custom_worlds` only when asked; one that is there already is replaced only after a yes, since a running multiworld may need it, and is kept in `archway-games/replaced/`.
 
+## Checks page
+
+Which checks are in logic only the game's own world can tell, so `tracker.py` starts the player's Archipelago hidden, with a world of ours in it (`data/tracker`, hidden from the launcher). That world drives the core of Universal Tracker, which rebuilds the slot's game and asks its logic. Universal Tracker is not part of Archway: it is downloaded from its own releases when the player presses "Set it up", and one that is there already is left alone.
+
+- The helper connects to a port on 127.0.0.1 and proves with a one-time key that Archway started it. Then it is one JSON line per question: `start` a slot, `update` it with the items and open checks. It starts when a connected slot's Checks page is first opened, serves all slots, and exits when its connection closes: on disconnect, when another room is opened, or with Archway. It takes about 5 seconds to load and 270 MB.
+- Some games tell their client all that is needed. The others need the yaml: `find_yaml` looks in Archway's own yamls and Archipelago's `Players` folder, or takes the file the player chose. The helper gets a copy for this one slot. Options left to `random` are filled in from the slot data where the game tells them, and are named on the page where it does not.
+- The page warns when the tracker does not know some of the open checks (another yaml) or when the world's data differs from the room's (another version).
+- Checked against the generator's own record of what is reachable when: two multiworlds with 18 different games, played through in simulation. In 14 of them every step was the same; in Metroid Prime, Stardew Valley, Super Mario 64 and Hollow Knight a few checks were listed a step early or late.
+
 ## Yaml maker
 
 - `archway/data/options/<id>.json` holds each game's options, exported from a copy of Archipelago with `tools/build_options.py`: every world installed there, about 100. `index.json` lists them, and each is read when it is needed. Run the tool again when a world is updated. Players need neither Archipelago nor the world to make a yaml.

@@ -137,6 +137,7 @@ class ApSession:
         self.missing_ids: set[int] = set()
         self.items: list[dict] = []           # raw NetworkItem dicts, in the order the server lists them
         self.hints: dict[str, list] = {}      # data storage key -> raw hint list
+        self.stored: dict[str, Any] = {}      # other data storage that was asked for with watch_keys
         self.connected = asyncio.Event()
         self.finished = asyncio.Event()
 
@@ -205,7 +206,9 @@ class ApSession:
 
     async def watch_hints(self, slots: Iterable[int]) -> None:
         """Fetch the hint lists of these slots and ask to be told when they change."""
-        keys = [f"_read_hints_{self.team}_{slot}" for slot in slots]
+        await self.watch_keys([f"_read_hints_{self.team}_{slot}" for slot in slots])
+
+    async def watch_keys(self, keys: list[str]) -> None:
         if keys:
             try:
                 await self.send([{"cmd": "Get", "keys": keys}, {"cmd": "SetNotify", "keys": keys}])
@@ -367,6 +370,9 @@ class ApSession:
                 return
             self._emit("hints", {"slot": slot, "hints": [self.normalize_hint(h) for h in self.hints[key]
                                                          if isinstance(h, dict)]})
+        else:
+            self.stored[key] = value
+            self._emit("stored")
 
     # ------------------------------------------------------------------ turning packets into plain data
     def normalize_hint(self, hint: dict) -> dict:

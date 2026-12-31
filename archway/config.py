@@ -5,6 +5,7 @@
             which profile starts it, the slot name, the per-game choices (tracker
             on/off, controller) and the paths that profile asks for
             name is what the player calls it, if anything
+            yaml is the file the game was generated with, where the player had to say
     active  the id of the room the page is showing
     player  who the player said they are in the last multiworld they added
     tools   programs shared by several games (controller bridge, a default tracker)
@@ -39,7 +40,7 @@ DEFAULTS: dict[str, Any] = {
 }
 
 ROOM_DEFAULTS: dict[str, Any] = {"id": "", "name": "", "url": "", "address": "", "password": "", "seed": "", "games": []}
-GAME_DEFAULTS: dict[str, Any] = {"id": "", "profile": "", "slot": "", "ap_game": "", "tracker": True, "controller": "auto",
+GAME_DEFAULTS: dict[str, Any] = {"id": "", "profile": "", "slot": "", "ap_game": "", "tracker": True, "controller": "auto", "yaml": "",
                                  "settings": {}}
 
 

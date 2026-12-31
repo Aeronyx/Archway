@@ -32,12 +32,13 @@ class FeedError(Exception):
 class FeedService:
     def __init__(self, *, datapackage: DataPackage, publish: Callable[[str, dict], None], client_uuid: str,
                  my_slots: Callable[[], list[str]], max_entries: int = 400,
-                 on_lost: Optional[Callable[[], None]] = None) -> None:
+                 on_lost: Optional[Callable[[], None]] = None, on_change: Optional[Callable[[str], None]] = None) -> None:
         self.datapackage = datapackage
         self.publish = publish
         self.client_uuid = client_uuid
         self.my_slots = my_slots
         self.on_lost = on_lost                       # called when the room stays away: it may have moved
+        self.on_change = on_change                   # called with a slot whose items or checks changed
         self._linked: set[str] = set()               # slots that were connected: these are never given up
         self.sessions: dict[str, ApSession] = {}
         self._runners: dict[str, asyncio.Task] = {}
@@ -150,6 +151,8 @@ class FeedService:
 
     def _on_event(self, session: ApSession, kind: str, payload: dict) -> None:
         self._note_points(session)
+        if self.on_change and kind in ("connected", "items", "info", "stored"):
+            self.on_change(session.slot_name)
         if kind in ("state", "info"):
             self._publish_state()
         elif kind == "connected":

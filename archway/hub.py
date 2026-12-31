@@ -19,7 +19,7 @@ import zlib
 from collections import Counter
 from typing import Any, Optional
 
-from . import __version__, art, multidata, patches, room as roomlib, setup, steam, system, update, yamls
+from . import __version__, art, multidata, patches, room as roomlib, setup, steam, system, update, yamls, yamltext
 from .apclient import DataPackage
 from .config import Config, ConfigError
 from .feed import FeedError, FeedService
@@ -31,6 +31,7 @@ from .library import Library, LibraryProblem
 from .players import owners
 from .profiles import Profiles
 from .sitelog import SiteLog
+from .tracker import SOURCE as TRACKER_SOURCE, Tracker, find_yaml, settled
 
 log = logging.getLogger("archway")
 
@@ -72,7 +73,8 @@ class Hub:
         self.datapackage = DataPackage(os.path.join(cache_dir, "datapackage"), [shared_datapackage_dir])
         self.feed = FeedService(datapackage=self.datapackage, publish=self.publish,
                                 client_uuid=self._client_uuid(cache_dir), my_slots=config.slot_names,
-                                on_lost=lambda: self._spawn(self.room_check(find=False)))
+                                on_lost=lambda: self._spawn(self.room_check(find=False)), on_change=self._slot_changed)
+        self.tracker = Tracker(os.path.join(cache_dir, "tracker"), launcher=lambda: self.launcher.ap_launcher, changed=self._publish_checks)
 
         self.room = {"state": "unknown", "detail": "", "checked_at": 0.0, "busy": False}
         self._room_lock = asyncio.Lock()
@@ -250,6 +252,79 @@ class Hub:
 
     def _publish_games(self) -> None:
         self.publish("games", {"games": [self.game_view(g) for g in self.config.games], "rooms": self.rooms_view()})
+
+    # ------------------------------------------------------------------ the Checks page
+    def _slot_changed(self, slot: str) -> None:
+        if slot in self.tracker.slots:
+            session = self.feed.sessions.get(slot)
+            self.tracker.slots[slot]["session"] = session
+            self.tracker.refresh(slot, 0.4)
+
+    def _publish_checks(self, slot: str) -> None:
+        self.publish("checks", {"checks": self.checks_view(slot)})
+
+    def _tracker_question(self, slot: str, game: str, told: dict) -> dict:
+        """What the tracker needs to rebuild a slot beyond its connection. Reads files."""
+        mine = next((each for each in self.config.games if each["slot"] == slot), {})
+        places = [str(mine.get("yaml") or "")] if mine.get("yaml") else [self.yaml_folder, os.path.join(self.ap_dir or "", "Players")]
+        document = find_yaml([place for place in places if place], slot, game)
+        folder, unsure = "", []
+        if document:
+            key = self.book.by_game(game)
+            document, unsure = settled(document, slot, game, told, self.book.games[key]["options"] if key else {})
+            folder = self.tracker.yaml_folder(slot)
+            with open(os.path.join(folder, "player.yaml"), "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(yamltext.dump(document))
+        session = self.feed.sessions.get(slot)
+        checksums = (session.room_info.get("datapackage_checksums") or {}) if session else {}
+        return {"question": {"game": game, "yamls": folder, "checksum": str(checksums.get(game, ""))}, "unsure": unsure}
+
+    async def checks_open(self, slot: str, again: bool = False) -> dict:
+        """Show which checks a slot can reach, and keep that up to date while it is connected."""
+        if not any(game["slot"] == slot for game in self.config.games):
+            raise HttpError(400, "That is not one of your slots.", "input")
+        if again:
+            self.tracker.forget(slot)
+        session = self.feed.sessions.get(slot)
+        if session and session.state == "connected" and (slot not in self.tracker.slots or self.tracker.slots[slot]["session"] is not session):
+            game = session.game_of(session.slot)
+            self.tracker.watch(slot, session, lambda: self._tracker_question(slot, game, self.tracker.slots[slot]["session"].slot_data or {}))
+        return self.checks_view(slot)
+
+    def checks_view(self, slot: str) -> dict:
+        state, session = self.tracker.slots.get(slot), self.feed.sessions.get(slot)
+        if not session or session.state != "connected":
+            return {"slot": slot, "state": "offline" if self.tracker.installed() else "problem", "problem": "" if self.tracker.installed() else "setup"}
+        game = session.game_of(session.slot)
+        view: dict[str, Any] = {"slot": slot, "game": game, "state": state["state"] if state else "starting", "problem": (state or {}).get("problem", ""), "detail": (state or {}).get("detail", ""),
+                                "done": session.checked, "total": session.total_locations, "tracker": self.tracker.version}
+        if view["problem"] == "world":
+            own = next((entry for entry in self.library.own.values() if entry["profile"]["ap_games"] == [game]), None)
+            view["own_world"] = own["profile"]["id"] if own else ""
+        if view["state"] == "ready" and state:
+            here = {hint["location"]: {"item": hint["item"], "flags": hint["flags"], "for": hint["receiving_name"]} for hints in self.feed.hints.values() for hint in hints
+                    if hint["finding"] == session.slot and not hint["found"]}
+            names = {number: session.location_name(number, session.slot) for number in session.missing_ids}
+
+            def row(number: int, region: str) -> dict:
+                return {"name": names[number], "region": region, **({"hint": here[names[number]]} if names[number] in here else {})}
+            reach, tricks = ([row(*each) for each in state[kind] if each[0] in names] for kind in ("reach", "tricks"))
+            listed = {each[0] for each in [*state["reach"], *state["tricks"]]}
+            view.update({"reach": reach, "tricks": tricks, "later": sorted((row(number, "") for number in names if number not in listed), key=lambda each: each["name"].lower()), "goal": state["goal"], "entrances": state["entrances"],
+                         "unknown": state["unknown"], "unsure": state["unsure"], "same_world": state["same_world"]})
+        return view
+
+    async def tracker_setup(self) -> None:
+        """Get Universal Tracker from its own page and put it in Archipelago. The player asked for it."""
+        if not os.path.isfile(self.launcher.ap_launcher):
+            raise HttpError(409, "Install Archipelago first, and choose its folder under Settings if Archway does not find it.", "setup")
+        if not self.tracker.installed():
+            path = await self.library_do(self.library.fetch, TRACKER_SOURCE, "Tracker", "tracker.apworld")
+            try:
+                await asyncio.to_thread(self.tracker.install, path)
+            except OSError as exc:
+                raise HttpError(500, f"Could not write into Archipelago: {exc}") from exc
+        self.tracker.forget()
 
     # ------------------------------------------------------------------ the Games page
     def _own_profiles(self) -> bool:
@@ -645,6 +720,7 @@ class Hub:
     async def _show_room(self, room: dict) -> None:
         """Make this the room the page is about. Games already running are still watched."""
         await self.feed.forget()
+        await self.tracker.stop()
         self.config.data["active"] = room["id"]
         self._stranger = ""
         self.sitelog = None
@@ -932,6 +1008,7 @@ class Hub:
         return time.monotonic() - self.last_subscriber_gone > seconds
 
     async def shutdown(self) -> None:
+        await self.tracker.stop()
         await self.feed.shutdown()
         self.launcher.shutdown()
         for task in list(self._tasks):
@@ -1247,6 +1324,31 @@ class Hub:
                 self._spawn(self._auto_feed(game["slot"]))        # the game logs this slot in anyway: make the log live
             return json_response({"started": True, "copied": copied, "plan": plan.as_dict()})
 
+        async def checks_open(request: Request) -> Response:
+            body = request.json()
+            return json_response(await self.checks_open(str(body.get("slot", "")), bool(body.get("again"))))
+
+        async def checks_setup(_request: Request) -> Response:
+            await self.tracker_setup()
+            return json_response({"installed": True})
+
+        async def checks_restart(_request: Request) -> Response:
+            await self.tracker.stop()                      # a running Archipelago does not see a new world
+            return json_response({"stopped": True})
+
+        async def checks_yaml(request: Request) -> Response:
+            body = request.json()
+            slot, path = str(body.get("slot", "")), str(body.get("path", ""))
+            game = next((each for each in self.config.games if each["slot"] == slot), None)
+            if not game:
+                raise HttpError(400, "That is not one of your slots.", "input")
+            played = self.feed.who(slot)[1] or game["ap_game"]
+            if not await asyncio.to_thread(find_yaml, [path], slot, played):
+                raise HttpError(409, f"That file has no {played} for {slot}.", "yaml")
+            game["yaml"] = path
+            self._save()
+            return json_response(await self.checks_open(slot, True))
+
         async def library_list(_request: Request) -> Response:
             return json_response({"games": self.library.list()})
 
@@ -1358,6 +1460,7 @@ class Hub:
 
         async def feed_disconnect(_request: Request) -> Response:
             await self.feed.disconnect()
+            await self.tracker.stop()
             return json_response(self.feed.view())
 
         async def feed_say(request: Request) -> Response:
@@ -1456,6 +1559,10 @@ class Hub:
         server.add("POST", r"/api/games/([a-z0-9\-]+)/play", game_play)
         server.add("GET", r"/api/games/([a-z0-9\-]+)/art/(cover|hero)", game_art)
         server.add("POST", r"/api/games/([a-z0-9\-]+)/art", game_art_set)
+        server.add("POST", "/api/checks", checks_open)
+        server.add("POST", "/api/checks/setup", checks_setup)
+        server.add("POST", "/api/checks/restart", checks_restart)
+        server.add("POST", "/api/checks/yaml", checks_yaml)
         server.add("GET", "/api/library", library_list)
         server.add("POST", "/api/library/open", library_open)
         server.add("POST", "/api/library/get", library_get)
