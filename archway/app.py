@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import secrets
+import shutil
 import sys
 import urllib.request
 import webbrowser
@@ -46,11 +47,40 @@ def _archipelago() -> Optional[Any]:
     return Utils if hasattr(Utils, "local_path") and hasattr(Utils, "user_path") else None
 
 
+def _archipelago_dirs() -> list[str]:
+    """Where Archipelago is usually installed, and where it keeps a player's files when that is elsewhere."""
+    return [os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "Archipelago"),
+            os.path.join(os.path.expanduser("~"), "Archipelago")]
+
+
 def _default_archipelago_dir() -> str:
-    for candidate in (os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "Archipelago"),
-                      os.path.expanduser("~/Archipelago")):
+    for candidate in _archipelago_dirs():
         if os.path.isdir(candidate):
             return candidate
+    return ""
+
+
+def bring_settings(path: str) -> str:
+    """Start from the settings of an Archway that ran inside Archipelago, if this one has none yet.
+
+    That Archway kept archway.json in Archipelago's folder; on its own Archway keeps it in
+    ~/.archway, so a player who moves from the one to the other would start with an empty
+    window and set every game up again. The old file is copied, never moved or changed.
+    Returns the file the settings came from, or "" if nothing was brought over.
+    """
+    if os.path.exists(path):
+        return ""
+    for folder in _archipelago_dirs():
+        earlier = os.path.join(folder, "archway.json")
+        if not os.path.isfile(earlier) or os.path.abspath(earlier) == os.path.abspath(path):
+            continue
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            shutil.copyfile(earlier, path)
+        except OSError as exc:
+            log.warning("could not bring the settings over from %s: %s", earlier, exc)
+            return ""
+        return earlier
     return ""
 
 
@@ -163,6 +193,11 @@ def main(argv: Optional[list[str]] = None) -> None:
                             filename=os.path.join(base, "archway.log"), encoding="utf-8")
     else:
         logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
+
+    if not inside and not args.config and not os.environ.get("ARCHWAY_CONFIG"):
+        earlier = bring_settings(path)
+        if earlier:
+            log.info("no settings yet: started from %s, which is left as it is", earlier)
 
     config = Config(path)
     try:

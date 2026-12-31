@@ -215,7 +215,7 @@ Tested with two real builds and a local feed (`--update-feed`, hidden): the butt
 
 ## Settings file
 
-`archway.json`. Inside Archipelago it defaults to Archipelago's folder, on its own to `~/.archway/`, and `--config` or `ARCHWAY_CONFIG` overrides both. It holds the room (page link, address, password, seed), the games (profile, slot, tracker on/off, controller, the profile's settings) and shared tools.
+`archway.json`. Inside Archipelago it defaults to Archipelago's folder, on its own to `~/.archway/`, and `--config` or `ARCHWAY_CONFIG` overrides both. The first time it runs on its own with no settings of its own, it copies the `archway.json` an Archway inside Archipelago left in Archipelago's folder, so moving from the add-on to `Archway.exe` keeps the room and the games; the old file is left as it is. It holds the room (page link, address, password, seed), the games (profile, slot, tracker on/off, controller, the profile's settings) and shared tools.
 
 The desktop shortcut made from Settings (or by `--make-shortcut`) starts Archway the way it is running, `--config` included, and writes its icon next to the settings file as `archway.ico`.
 
