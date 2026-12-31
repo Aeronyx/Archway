@@ -27,6 +27,11 @@ support for a game should mean writing a profile, not code.
     running              the game's program, to notice a game Archway did not start: "Game.exe". Only needed
                          where it is not the program of the "mods", the "watch" or the game's step;
                          "" for a program that plays other games too, such as an emulator
+    mods_on              for a game started by its own mod manager: how to tell that the mods are on, so that
+                         Archway can warn when it runs without them. "home" (folders to look in), "list" (the
+                         file there that names the mods switched on), "needs" ({name in the list: name for the
+                         player}, names may end in *), "built" (a file there that only a build with the mods
+                         has), "fix" (what the player should do)
     tracker              {"kind": "poptracker", "pack": uid, "variant": name, "window_title": prefix}
                          or {"kind": "builtin", "label": "..."}
     setup                the checklist of what the game needs, see setup.py; a built-in profile has
@@ -73,6 +78,9 @@ def _check(profile: dict, origin: str) -> dict:
         raise ProfileError(f'{origin}: "mods" needs "folder", "needs" and "exe"')
     if "mods" not in profile and any(step.get("modded") for step in profile["steps"]):
         raise ProfileError(f'{origin}: a "modded" step needs "mods"')
+    if "mods_on" in profile and not (isinstance(profile["mods_on"], dict) and profile.get("running")
+                                     and all(profile["mods_on"].get(k) for k in ("home", "list", "needs", "fix"))):
+        raise ProfileError(f'{origin}: "mods_on" needs "home", "list", "needs" and "fix", and the profile "running"')
     for item in profile.setdefault("setup", []):
         if not isinstance(item, dict) or not item.get("id") or not item.get("label"):
             raise ProfileError(f'{origin}: every setup item needs an "id" and a "label"')

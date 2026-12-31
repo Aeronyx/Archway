@@ -199,6 +199,8 @@ Problems stop a launch (a required path missing). Warnings do not (tracker switc
 
 A session lasts until the profile's `watch` says the game is gone. While it lasts the row says "Running" and Play is off; "Start again" in the menu overrides that. A game that Archway did not start (from Steam, or before Archway was opened or updated) is noticed too: every three seconds `Launcher.notice` compares the running programs with those of the games in the shown room. It then counts as running, and the log goes live if the room is up. The program is the profile's `running`, else that of its `mods`, its `watch` or its game step. Games played in an emulator are not noticed, since the emulator alone does not tell which game it is. The controller bridge is closed when the session ends, but only if Archway started it and no other running game still uses it.
 
+A game that its own mod manager starts can run without its mods by accident; for Kingdom Hearts 2 that makes a save the mods cannot use. Such a profile has `"mods_on"`, see `profiles.py`: `mods.switched_off` reads the manager's list of mods that are on and looks for something only a build with the mods has. When the game runs and either is missing, the page says so and `system.alert` shows it once per start on top of the game. When it cannot be told, nothing is said.
+
 ## Mod managers
 
 A player should not have to open a mod manager to play. For a game whose mods are kept in Thunderstore Mod Manager or r2modman, the profile has `"mods"` and a `{"modded": true}` step, as in `data/profiles/skul.json`, and `mods.py` does what the managers do on "Modded":

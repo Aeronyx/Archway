@@ -126,6 +126,7 @@ main > section { flex: 1; min-width: 0; overflow: auto; }
 .setup { margin-bottom: 18px; }
 .setup .checklist { margin-bottom: 14px; }
 .note { padding: 9px 12px; margin-bottom: 10px; background: var(--raised); border-radius: 6px; }
+.note.alert { border-left: 3px solid var(--warn); }
 
 /* ------------------------------------------------------------------ small parts */
 .bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 20px; flex-wrap: wrap; }

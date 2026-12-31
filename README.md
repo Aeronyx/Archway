@@ -26,7 +26,7 @@ Archway works beside Archipelago's clients, PopTracker and the website; it does 
 | Super Mario 64 (sm64ex) | Joins by itself | PopTracker |
 | Castlevania: Symphony of the Night | Patch file, BizHawk and its client | PopTracker |
 | Metroid Prime | Patch file, Dolphin and its client | PopTracker |
-| Kingdom Hearts 2 | Opens OpenKH Mod Manager, where you run the game, and its client | PopTracker |
+| Kingdom Hearts 2 | Opens OpenKH Mod Manager, where you run the game, and its client. Warns if the game runs without its mods | PopTracker |
 | The Binding of Isaac: Repentance | The game and its client | In the client |
 | Monster Sanctuary | You type the address in the game | PopTracker |
 | CrossCode | You type the address in the game | PopTracker |

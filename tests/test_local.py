@@ -497,6 +497,53 @@ class PlayTests(HubSandbox, unittest.IsolatedAsyncioTestCase):
                 await hub.look_for_games()
                 self.assertEqual(running(), [])
 
+    async def test_kh2_without_its_mods_warns_once(self) -> None:
+        home = os.path.join(self.dir, "openkh")
+        scripts = os.path.join(home, "mod", "kh2", "scripts")
+        os.makedirs(scripts)
+        os.makedirs(os.path.join(home, "Apps"))
+        ticked = os.path.join(home, "mods-KH2.txt")
+
+        def tick(*names: str) -> None:
+            with open(ticked, "w", encoding="utf-8") as handle:
+                handle.write("\n".join(names))
+        everything = ("P4_Me_room", "JaredWeakStrike/APCompanion", "TopazTK/KH2-ArchipelagoEnablersLITE", "KH2FM-Mods-Num/GoA-ROM-Edition")
+        config = self.config_
+        config.room["games"] = [{"id": "kh2", "profile": "kh2", "slot": "Me", "settings": {
+            "mod_manager": os.path.join(home, "OpenKh.Tools.ModsManager.exe"), "patch": os.path.join(self.dir, "P4_Me_room.zip")}}]
+        hub = Hub(config, self.profiles, ap_dir=self.ap_dir, inside_archipelago=False, cache_dir=os.path.join(self.dir, "cache"))
+        self.addAsyncCleanup(hub.shutdown)
+        open_now, told = {5: "KINGDOM HEARTS II FINAL MIX.exe"}, []
+        warning = lambda: hub.game_view(config.games[0])["warning"]                                            # noqa: E731
+        with mock.patch.multiple(system, programs=lambda: dict(open_now), alert=lambda title, text: told.append(text)):
+            await hub.look_for_games()                                   # no list to read: nothing can be told
+            self.assertEqual((warning(), told), ("", []))
+            tick()
+            await hub.look_for_games()
+            await hub.look_for_games()
+            self.assertIn("this room's seed, APCompanion, KH2-ArchipelagoEnablers, GoA-ROM-Edition", warning())
+            self.assertEqual(len(told), 1)
+            self.assertIn("Kingdom Hearts 2 is running without", told[0])
+            tick(*everything)
+            await hub.look_for_games()
+            self.assertIn("not built", warning())
+            with open(os.path.join(scripts, "F266B00B GoA ROM.lua"), "w", encoding="utf-8"):
+                pass
+            await hub.look_for_games()
+            self.assertEqual(warning(), "")
+            tick("P4_Me_other", *everything[1:])                         # another room's seed
+            config.games[0]["settings"]["mod_manager"] = os.path.join(home, "Apps", "OpenKh.Tools.ModsManager.exe")
+            open_now.clear()
+            await hub.look_for_games()                                   # not running: nothing to warn about
+            self.assertEqual(warning(), "")
+            open_now[6] = "KINGDOM HEARTS II FINAL MIX.exe"
+            await hub.look_for_games()
+            self.assertTrue(warning().startswith("Switched off: this room's seed. Close the game"))
+            self.assertEqual(len(told), 2)
+            config.games[0]["settings"]["patch"] = ""                    # no seed file known: only the others count
+            await hub.look_for_games()
+            self.assertEqual(warning(), "")
+
     def test_the_program_of_each_game(self) -> None:
         def program(profile: str, **settings) -> str:
             return self.launcher._program({"profile": profile, "settings": settings})

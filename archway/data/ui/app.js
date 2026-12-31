@@ -365,6 +365,7 @@ async function choosePicture(game) {
 // ---------------------------------------------------------------- side
 function sideLine(game) {
   if (S.busy[game.id] || game.starting) return ['Starting\u2026', ''];
+  if (game.warning) return ['No mods', 'warn'];
   if (game.running) return ['Running', 'good'];
   if (game.fetching) return ['Getting file\u2026', ''];
   if (game.problems.length) return ['Needs setup', 'warn'];
@@ -426,6 +427,7 @@ function renderGame() {
   if (!game) { show('add'); return; }
   const unfinished = game.setup && game.setup.done < game.setup.total;
   refill(page, game.id, gameHead(game), h('div', { class: 'scroll body' },
+    game.warning ? h('div', { class: 'note alert', role: 'alert' }, h('b', {}, 'Running without its mods. '), game.warning) : null,
     unfinished || S.setupOpen === game.id ? setupList(game, !unfinished) : null,
     game.problems.length && !unfinished && game.setup ? game.problems.map((problem) => h('div', { class: 'note' }, problem)) : null,
     game.problems.length ? null : readyList(game)));

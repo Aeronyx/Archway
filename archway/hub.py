@@ -77,6 +77,8 @@ class Hub:
         self._adapter_checked = 0.0
         self._tasks: set = set()
         self._launching: dict[str, str] = {}          # game id -> what is happening right now
+        self._without_mods: dict[str, tuple[int, str]] = {}   # game id -> process id, and what is wrong with its mods
+        self._warned: set[int] = set()                # processes the player has been warned about
         self._fetching: set = set()                   # game ids whose file is being downloaded
         self._stranger = ""                           # last address refused as another multiworld's
         self._clients: Optional[list[str]] = None
@@ -171,6 +173,7 @@ class Hub:
             "name": self.game_name(game, profile),
             "problems": self.launcher.problems(game, profile),
             "running": self.launcher.running(game["id"]),
+            "warning": self._without_mods.get(game["id"], (0, ""))[1],
             "starting": self._launching.get(game["id"], ""),
             "fetching": game["id"] in self._fetching,
             "after": profile["after"] if profile else "",
@@ -766,6 +769,24 @@ class Hub:
         for game in self.launcher.notice(programs, [g for g in self.config.games if g["id"] not in self._launching]):
             log.info("%s is running already", game["id"])
             self._spawn(self._join_running(game))
+        await self._look_for_mods(programs)
+
+    async def _look_for_mods(self, programs: dict[int, str]) -> None:
+        """Warn when a game runs without the mods it needs: on the page, and once per start on top of the game."""
+        games = list(self.config.games)
+        found = await asyncio.to_thread(lambda: {game["id"]: self.launcher.without_mods(game, programs) for game in games})
+        now = {game_id: result for game_id, result in found.items() if result[0]}
+        if now == self._without_mods:
+            return
+        self._without_mods = now
+        for game in games:
+            pid, wrong = now.get(game["id"], (0, ""))
+            if pid and pid not in self._warned:
+                self._warned.add(pid)
+                name = self.game_name(game, self.profiles.get(game["profile"]))
+                log.warning("%s runs without its mods: %s", game["id"], wrong)
+                system.alert("Archway", f"{name} is running without its Archipelago mods.\n\n{wrong}")
+        self._publish_games()
 
     async def _join_running(self, game: dict) -> None:
         """The log follows a room that is up. One that sleeps is left asleep: the player may not be playing this room."""

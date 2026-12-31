@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import webbrowser
 from typing import Iterable, Optional
 
@@ -252,6 +253,20 @@ def raise_window(title: str = WINDOW_TITLE) -> bool:
         return True
     except Exception:
         return False
+
+
+def alert(title: str, text: str) -> None:
+    """A warning on top of everything, full-screen games included. Does not wait for the answer. Windows only."""
+    if not IS_WINDOWS:
+        return
+
+    def show() -> None:
+        import ctypes
+        from ctypes import wintypes
+        box = ctypes.WinDLL("user32").MessageBoxW
+        box.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.UINT]
+        box(None, text, title, 0x30 | 0x10000 | 0x40000)   # MB_ICONWARNING, MB_SETFOREGROUND, MB_TOPMOST
+    threading.Thread(target=show, name="alert", daemon=True).start()
 
 
 # --------------------------------------------------------------------------- asking for a path

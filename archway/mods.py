@@ -24,6 +24,7 @@ import os
 import re
 import shutil
 from dataclasses import dataclass, field
+from typing import Callable
 
 from . import steam
 
@@ -148,3 +149,28 @@ def place_loader(profile: str, game: str) -> None:
     for source, target in _files(Start("", profile=profile, game=game)):
         os.makedirs(os.path.dirname(target), exist_ok=True)
         shutil.copy2(source, target)
+
+
+def switched_off(mods_on: dict, fill: Callable[[str], str]) -> str:
+    """For a game whose own mod manager starts it: what is wrong with the mods it has now, "" if
+    nothing is or if it cannot be told. fill puts the player's settings into a text, and gives ""
+    when one of them is not set."""
+    for home in filter(None, map(fill, mods_on["home"])):
+        try:
+            with open(os.path.join(home, mods_on["list"]), "r", encoding="utf-8-sig", errors="replace") as handle:
+                on = [line.strip().replace("\\", "/").lower() for line in handle if line.strip()]
+        except OSError:
+            continue
+        needs = [(fill(name).lower(), label) for name, label in mods_on["needs"].items()]
+        off = [label for name, label in needs if name and not any(_named(mod, name) for mod in on)]
+        if off:
+            return "Switched off: " + ", ".join(off) + "."
+        built = mods_on.get("built")
+        if built and os.path.isdir(os.path.join(home, built.split("/")[0])) and not glob.glob(os.path.join(glob.escape(home), built)):
+            return "The mods are ticked, but not built."
+        return ""
+    return ""
+
+
+def _named(mod: str, name: str) -> bool:
+    return mod.startswith(name[:-1]) if name.endswith("*") else mod == name

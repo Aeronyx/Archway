@@ -54,6 +54,21 @@
     }
   ],
   "running": "KINGDOM HEARTS II FINAL MIX.exe",
+  "mods_on": {
+    "home": [
+      "{mod_manager:dir}",
+      "{mod_manager:dir}/.."
+    ],
+    "list": "mods-KH2.txt",
+    "needs": {
+      "{patch:stem}": "this room's seed",
+      "JaredWeakStrike/APCompanion": "APCompanion",
+      "TopazTK/KH2-ArchipelagoEnablers*": "KH2-ArchipelagoEnablers",
+      "KH2FM-Mods-Num/GoA-ROM-Edition": "GoA-ROM-Edition"
+    },
+    "built": "mod/kh2/scripts/*GoA*.lua",
+    "fix": "Close the game without saving. In OpenKH Mod Manager, tick every mod, then press Build and Run."
+  },
   "watch": {
     "step": 0
   },

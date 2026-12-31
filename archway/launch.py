@@ -510,6 +510,22 @@ class Launcher:
             self._changed()
         return found
 
+    def without_mods(self, game: dict, programs: dict[int, str]) -> tuple[int, str]:
+        """(process id, what is wrong) if this game runs without the mods it needs, else (0, "")."""
+        profile = self.profiles.get(game.get("profile", "")) or {}
+        if not profile.get("mods_on"):
+            return 0, ""
+        name = profile["running"].lower()
+        pid = next((pid for pid, running in programs.items() if running.lower() == name), 0)
+        if not pid:
+            return 0, ""
+        values = self.values(game, profile, "", "")
+
+        def fill(text: str) -> str:
+            return "" if any(not values.get(match.group(1)) for match in _VAR.finditer(text)) else expand(text, values)
+        wrong = mods.switched_off(profile["mods_on"], fill)
+        return (pid, f"{wrong} {profile['mods_on']['fix']}") if wrong else (0, "")
+
     def running(self, game_id: str) -> bool:
         session = self.sessions.get(game_id)
         return bool(session and session.running)
