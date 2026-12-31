@@ -329,6 +329,8 @@ class Launcher:
                 plan.actions.append(Action("prefill", "Fill in the client's address bar", target=value))
 
             for step in profile.get("steps", []):
+                if step.get("unless") and values.get(str(step["unless"])):
+                    continue
                 if "open" in step:
                     plan.actions.append(Action("open", "Start the game", target=expand(str(step["open"]), values),
                                                role=step.get("role", "")))

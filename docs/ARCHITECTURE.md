@@ -299,6 +299,17 @@ To the player a room is a multiworld. The side has two levels: the list of multi
 - A game added to another room takes over the paths it was given before, except the patch file.
 - Not checked yet: whether an installed world is the same version the room was generated with.
 
+## Games page
+
+`library.py` lists every game Archway can help with, best source first: the hand-made profiles, the games that come with Archipelago (`data/recipes.json`), and the rest of the community's list (`data/catalog.json`) or any `.apworld`. For the last two the setup is worked out, not written:
+
+- `worldfile.about` reads from the world how the game is started: a patch file ending means the patch is opened, a client in the Archipelago Launcher means that is started, and neither means the player connects in the game. It also reads which files the world asks for, by their names in `host.yaml`. As with the options, nothing of the world is run.
+- `guide.py` reads the setup guide: the one the list links to, the world's own, or the repository's front page, whichever has a list of what is needed. The items under "Required Software" become the checklist. Known things get a check (a Steam game, a ROM in `host.yaml`, BizHawk, PopTracker); the rest the player ticks. A guide without such a list gives an item that says to read it.
+- `library.recipe` puts both together as an ordinary profile, so rooms, Play and the checklist need nothing special.
+- `library.choose` finds the right file where one author publishes many games together. If that is not clear, the page asks.
+
+Everything is fetched only when the player presses a button, apart from a look for newer releases when a game's page is opened, at most every six hours. A download is checked against the digest GitHub gives. Archway puts a world file in `custom_worlds` only when asked; one that is there already is replaced only after a yes, since a running multiworld may need it, and is kept in `archway-games/replaced/`.
+
 ## Yaml maker
 
 - `archway/data/options/<id>.json` holds each game's options, exported from a copy of Archipelago with `tools/build_options.py`: every world installed there, about 100. `index.json` lists them, and each is read when it is needed. Run the tool again when a world is updated. Players need neither Archipelago nor the world to make a yaml.

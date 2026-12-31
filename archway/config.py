@@ -8,6 +8,7 @@
     active  the id of the room the page is showing
     player  who the player said they are in the last multiworld they added
     tools   programs shared by several games (controller bridge, a default tracker)
+    library what the player chose for a game on the Games page, before it was in a multiworld, by profile
     ticked  setup checklist items the player ticked by hand, by profile
     update  whether Archway.exe updates itself
 
@@ -32,6 +33,7 @@ DEFAULTS: dict[str, Any] = {
     "feed": {"auto_connect": False, "slots": "first"},      # "first" = follow the room as the first game's slot; "all"
     "tools": {"delfinovin": "", "poptracker": ""},
     "ticked": {},
+    "library": {},
     "update": {"auto": True},
     "rooms": [],
 }
@@ -215,6 +217,8 @@ class Config:
         if same and (ap_game or not profile.startswith("ap_")):
             game["settings"] = {k: v for k, v in same["settings"].items() if k != "patch"}
             game["tracker"], game["controller"] = same["tracker"], same["controller"]
+        elif isinstance(self.data["library"].get(profile), dict):
+            game["settings"] = dict(self.data["library"][profile])
         self.games.append(game)
         return game
 

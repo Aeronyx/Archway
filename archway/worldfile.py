@@ -31,6 +31,10 @@ KINDS = {"Toggle": "Toggle", "DefaultOnToggle": "Toggle", "Choice": "Choice", "T
 DEFAULTS = {"Toggle": 0, "Choice": 0, "TextChoice": 0, "Range": 0, "NamedRange": 0, "FreeText": "", "OptionSet": (), "OptionList": [], "OptionDict": {}, "OptionCounter": {}}
 
 
+ELSEWHERE = {"worlds.AutoWorld": ("World", "WebWorld"), "worlds.LauncherComponents": ("Component", "Type", "SuffixIdentifier", "components"),
+             "settings": ("Group", "UserFilePath", "FilePath", "LocalFilePath", "OptionalUserFilePath", "UserFolderPath", "OptionalUserFolderPath", "FolderPath", "LocalFolderPath")}
+
+
 class WorldProblem(Exception):
     """The file cannot be used; the text says why, for the player."""
 
@@ -120,6 +124,8 @@ class Module:
 
     def _from_star(self, name: str) -> tuple:
         for level, source in reversed(self.stars):
+            if level == 0 and name in ELSEWHERE.get(source, ()):
+                return ("library", name)
             if level == 0 and not source.startswith("worlds"):
                 if source == "Options" and (name in KINDS or name in ("PerGameCommonOptions", "CommonOptions", "DeathLinkMixin", "OptionGroup", "Visibility")):
                     return ("library", name)
@@ -247,6 +253,9 @@ class Reader:
                 targets, value = [node.target], node.value
             elif isinstance(node, (ast.For, ast.While, ast.If, ast.With)):       # makes attributes we cannot follow
                 found["?"] = Unknown
+                continue
+            elif isinstance(node, ast.ClassDef):
+                found[node.name] = Class(cls.module, node)
                 continue
             else:
                 self._changes(node, found)
@@ -755,3 +764,107 @@ def _called(reader: Reader, module: Module, node: ast.AST) -> Any:
         return reader.value(value.func, module, {}) if isinstance(value, ast.Call) else None
     except Unknown:
         return None
+
+
+# --------------------------------------------------------------------------- how the game is started
+PATHS = ("UserFilePath", "FilePath", "LocalFilePath", "OptionalUserFilePath", "SNESRomPath", "UserFolderPath", "OptionalUserFolderPath", "FolderPath", "LocalFolderPath")
+
+
+def about(path: str) -> dict:
+    """What a world file shows of how its game is set up and started.
+
+    {"game", "version", "folder", "patch": [file endings], "clients": [names in the Archipelago Launcher, "" for one that cannot be read],
+     "files": [{"key": its name in host.yaml, "label", "exe", "folder"}], "bizhawk", "sni", "guides": {name: text}}"""
+    sources, manifest, compiled = _sources(path)
+    if compiled:
+        raise WorldProblem("This world file holds only compiled code, which cannot be read here. Use the .apworld from the game's own download page.")
+    reader = Reader(sources)
+    world = next(_worlds(reader), None)
+    if world is None:
+        raise WorldProblem("No Archipelago game was found in that file.")
+    try:
+        game = str(manifest.get("game") or reader.attribute(world, "game"))
+    except Unknown:
+        raise WorldProblem("The name of the game in that file could not be read.") from None
+    folder = world.module.path.split("/")[0]
+    version = str(manifest.get("world_version") or "")
+    if not version:
+        try:
+            version = str(reader.attribute(world, "world_version"))
+        except Unknown:
+            pass
+    patch, clients, files = [], [], []
+    settings_key = f"{folder}_options"
+    try:
+        settings_key = str(reader.attribute(world, "settings_key"))
+    except Unknown:
+        pass
+    whole = "\n".join(sources.values())
+    for name in sorted(sources):
+        if not re.search(r"patch_file_ending|Component\(|Group\)", sources[name]):
+            continue
+        module = reader.module(name[:-3].removesuffix("/__init__").replace("/", "."))
+        if not module:
+            continue
+        for cls in [each for each, what in module.names.items() if what[0] == "class"]:
+            try:
+                found = module.get(cls)
+                own = reader.own(found)
+                if isinstance(own.get("patch_file_ending"), str):
+                    patch.append(own["patch_file_ending"])
+                if any(isinstance(each, Library) and each.name == "Group" for each in reader.line(found)):
+                    files += _files(reader, found, settings_key)
+            except Unknown:
+                continue
+        for node in ast.walk(ast.parse(sources[name])):
+            if isinstance(node, ast.Call) and getattr(node.func, "id", getattr(node.func, "attr", "")) == "Component":
+                label = node.args[0] if node.args else next((each.value for each in node.keywords if each.arg == "display_name"), None)
+                kind = ast.unparse(node)
+                try:
+                    text = str(reader.value(label, module, {})) if label is not None else ""
+                except Unknown:
+                    if "Type.CLIENT" in kind:
+                        clients.append("")                  # there is one, but its name is not clear
+                    continue
+                if text and ("Type.CLIENT" in kind or re.search("client", text, re.I) and not re.search(r"Type\.(TOOL|ADJUSTER|MISC|HIDDEN)\b", kind)):
+                    clients.append(text)
+    return {"game": game, "version": version, "folder": folder, "patch": sorted(set(patch)), "clients": list(dict.fromkeys(clients)), "files": files,
+            "bizhawk": "BizHawkClient" in whole, "sni": "SNIClient" in whole, "guides": _guides(path)}
+
+
+def _files(reader: Reader, group: Class, settings_key: str) -> list[dict]:
+    """The files a world asks for, from its settings class."""
+    found = []
+    for node in group.node.body:
+        if not isinstance(node, ast.AnnAssign) or not isinstance(node.target, ast.Name):
+            continue
+        kinds = [node.annotation] if not isinstance(node.annotation, (ast.Subscript, ast.BinOp)) else list(ast.walk(node.annotation))
+        for kind in kinds:
+            if not isinstance(kind, (ast.Name, ast.Attribute)):
+                continue
+            try:                                            # the class may be inside the settings class
+                inner = next((each for each in group.node.body if isinstance(each, ast.ClassDef) and each.name == getattr(kind, "id", "")), None)
+                cls = Class(group.module, inner) if inner else reader.value(kind, group.module, {})
+                line = list(reader.line(cls))
+                base = next((each.name for each in line if isinstance(each, Library) and each.name in PATHS), "")
+                if not base:
+                    continue
+                own = {name: value for each in reversed(line) if isinstance(each, Class) for name, value in reader.own(each).items()}
+            except Unknown:
+                continue
+            label = own.get("description")
+            found.append({"key": f"{settings_key}.{node.target.id}", "label": label if isinstance(label, str) else "", "exe": own.get("is_exe") is True, "folder": "Folder" in base})
+            break
+    return found
+
+
+def _guides(path: str) -> dict[str, str]:
+    """The world's own guides in English, by file name."""
+    found = {}
+    with zipfile.ZipFile(path) as archive:
+        for entry in archive.infolist():
+            name = entry.filename.replace("\\", "/")
+            if "/docs/" in name and name.endswith(".md") and entry.file_size < 1024 * 1024 and re.search(r"setup|guide|install|_en\.md$", name.rsplit("/", 1)[1], re.I) \
+                    and not re.search(r"(^|[_/])(de|es|fr|it|pl|pt|br|ptbr|ru|sv|tr|ja|zh|nl|cs|fi|hu)(\.md$|_)", name.rsplit("/", 1)[1], re.I):
+                found[name] = archive.read(entry).decode("utf-8-sig", "replace")
+    return found

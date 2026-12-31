@@ -11,7 +11,8 @@ Archway works beside Archipelago's clients, PopTracker and the website; it does 
 - **Setup.** Add a multiworld by pasting the link to its room and choosing which player you are: all your games in it are added, however many there are. You can have several multiworlds and switch between them. Each game then lists what it needs on your computer, ticks off what it finds, and links to the rest. Your patch file is downloaded from the room.
 - **Play.** One button checks the room, finds it again if its port changed and wakes it if it is asleep. Then it starts your tracker, the game and its client. Where a game wants the address typed in, it is on the page, and Play has already copied it.
 - **Archipelago.** Log, Items and Hints. Items lists what matters in your game in the game's own groups, such as magic, keyblades and abilities, the most important first: what you miss, where a hinted item is, your hint points, and a button to ask for the next one. It follows your yaml. Item and check names fill in as you type a hint. "«" hides the games, so the log has the window to itself. Log and Hints are as in the text client. The log also has what everyone found while you were away, without the host having to share it, and without logging you in.
-- **Yamls.** Fill in a form to make your player yaml, or open one you have. It knows about 100 games, and needs neither Archipelago nor the game's world for them. For any other game, or a newer version, add its world file (`.apworld`): Archway reads the options out of it without running it.
+- **Games.** Pick a game before you play it: one of about 830 from the community's list of worlds, any `.apworld` file, or a link to a GitHub page. Archway gets the world file, reads the official setup guide, and makes the setup list from them: what to install, which ROM or Steam game it needs, and how Play starts it. It puts the world file in Archipelago when you ask it to, and tells you when a newer version is out.
+- **Yamls.** Fill in a form to make your player yaml, or open one you have. It knows about 100 games, and needs neither Archipelago nor the game's world for them. For any other game, get it under Games: Archway reads the options out of its world file without running it.
 
 ![Once a game is set up: Play, and the few things to choose](docs/images/play.jpg)
 
@@ -33,7 +34,7 @@ Archway works beside Archipelago's clients, PopTracker and the website; it does 
 | Stardew Valley | You type the address in the game | Web tracker |
 | Skul: The Hero Slayer | With the mods from your mod manager, without opening it; you type the address in the game | Web tracker |
 
-The web tracker is there for every game in a room on archipelago.gg. Other games can be added too, without a setup list: those started from a patch file, those with a client in the Archipelago Launcher, and those that connect by themselves.
+The web tracker is there for every game in a room on archipelago.gg. Other games come from the Games page, with a setup list made from their own guide. That list is as good as the guide: nobody has tried each of them, and the guide is always there to read.
 
 Games are data: each one is a small JSON profile. Their covers come from Steam and [IGDB](https://www.igdb.com), are downloaded once to your computer, and can be replaced by a picture of your own.
 
@@ -89,13 +90,16 @@ python tools/build_apworld.py
 | `archway/data/profiles/` | The built-in game profiles |
 | `archway/data/setup/` | What each game needs: the setup lists |
 | `archway/data/items.json` | Each game's items: how important, and how many a world gets |
+| `archway/data/recipes.json` | How the games that come with Archipelago are set up and started, with their guides |
+| `archway/data/catalog.json` | The games on the community's [list of worlds](https://docs.google.com/spreadsheets/d/1iuzDTOAvdoNe8Ne8i461qGNucg5OuEoF-Ikqs8aUQZw), with their links |
 | `archway/data/options/` | Each game's options, for the yaml maker |
 | `archway/data/ui/` | The page: plain HTML, CSS and JavaScript |
-| `tests/` | 182 tests; `python -m unittest discover -s tests -t .` |
+| `tests/` | 194 tests; `python -m unittest discover -s tests -t .` |
 | `tools/build_exe.py` | Builds `Archway.exe` |
 | `tools/build_apworld.py` | Packages `archway/` for Archipelago |
 | `tools/build_items.py`, `tools/item_rules.py` | Exports the games' items from a copy of Archipelago, and which settings decide them |
 | `tools/item_groups.json` | The groups the Items page shows for each game; edit it and run `build_items.py <folder> --groups` |
+| `tools/build_recipes.py`, `tools/build_catalog.py` | Refresh those two |
 | `tools/build_options.py` | Exports the games' options from an Archipelago install |
 | `tools/make_icons.ps1` | Rebuilds the icon files from `icon.svg` |
 | `tools/try_session.py` | Follows a room from the command line |

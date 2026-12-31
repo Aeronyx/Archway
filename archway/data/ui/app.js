@@ -268,7 +268,7 @@ function handle(message) {
 // ---------------------------------------------------------------- pages
 // The side has two levels: the multiworlds, and inside one its games and its Archipelago page.
 // A game's page sets it up and starts it. The Archipelago page is the text client: Log, Items and Hints.
-const PAGES = ['worlds', 'game', 'add', 'archipelago', 'yamls', 'settings'];
+const PAGES = ['worlds', 'game', 'add', 'archipelago', 'library', 'yamls', 'settings'];
 
 function currentGame() {
   const { games } = S.state;
@@ -286,6 +286,7 @@ function show(page, options) {
   closeMenu();
   for (const name of PAGES) $('page-' + name).hidden = name !== page;
   if (page === 'yamls' && !Y.edit) loadYamls();
+  if (page === 'library') openLibrary();
   renderNews();
   if (page === 'game') loadSetup(currentGame());
   if (viewing('log')) { S.limit = LINES; openLog(); }
@@ -325,6 +326,7 @@ window.addEventListener('focus', () => {
   if (S.page === 'game') loadSetup(currentGame());
   if (viewing('log')) openLog();
   if (viewing('items')) loadItems();
+  if (S.page === 'library' && L.key && L.view && !L.busy) showGame(L.key);
 });
 
 // ---------------------------------------------------------------- pictures
@@ -399,6 +401,7 @@ function renderSide() {
     h('span', { class: 'grow' }),
     st.update.state === 'ready' ? h('button', { type: 'button', class: 'item update', onclick: updateNow }, `Update to ${st.update.version}`) : null,
     S.inWorld ? item('archipelago', S.page === 'archipelago', null, 'Archipelago', fresh ? h('span', { class: 'count' }, fresh > 99 ? '99+' : fresh) : null) : null,
+    item('library', S.page === 'library', null, 'Games'),
     item('yamls', S.page === 'yamls', null, 'Yamls'),
     item('settings', S.page === 'settings', null, 'Settings'));
 }
@@ -578,37 +581,62 @@ async function loadSetup(game, body) {
 function setupList(game, closable) {
   const items = S.setups[game.id];
   if (!items) return h('div', { class: 'muted' }, 'Looking\u2026');
-  const row = (item) => {
-    const spec = item.setting ? game.settings_schema[item.setting] : { kind: 'file', label: item.label, pattern: '*.exe' };
-    const set = async (path) => {
+  return checklist(items, {
+    schema: game.settings_schema,
+    set: async (item, path) => {
       await attempt(() => (item.setting ? api('POST', `/api/games/${game.id}/options`, { settings: { [item.setting]: path } }) : api('POST', '/api/settings', { tools: { [item.tool]: path } })));
       loadSetup(game);
-    };
+    },
+    fetch: S.state.room.url ? async () => { await attempt(() => api('POST', `/api/games/${game.id}/fetch`), 'File downloaded'); loadSetup(game); } : null,
+    world: async () => { if (await installWorld({ profile: game.profile })) loadSetup(game); },
+    tick: (item, on) => loadSetup(game, { tick: item.id, on }),
+    close: closable ? () => { S.setupOpen = ''; renderPage(); } : null,
+  });
+}
+
+// What a game needs, each with what to do about it. does says what the buttons do: set, fetch, world, tick, close.
+function checklist(items, does) {
+  const row = (item) => {
+    const spec = item.setting ? does.schema[item.setting] : { kind: 'file', label: item.label, pattern: '*.exe' };
     const choose = async () => {
       const picked = await attempt(() => api('POST', '/api/pick', { kind: spec.kind, title: spec.label, start: '', pattern: spec.pattern || '' }));
-      if (picked && picked.path) set(picked.path);
+      if (picked && picked.path) does.set(item, picked.path);
     };
-    const get = async () => { await attempt(() => api('POST', `/api/games/${game.id}/fetch`), 'File downloaded'); loadSetup(game); };
     const why = [item.detail, item.note].filter(Boolean).join('. ');
+    const other = item.detail.includes('Archway has');           // a world file of another version
     return h('li', { class: item.done ? 'done' : '' },
       h('span', { class: 'mark', 'aria-label': item.done ? 'Done' : 'Missing' }, item.done ? '\u2713' : ''),
-      h('div', { class: 'grow' }, item.label, why && !item.done ? h('div', { class: 'muted small' }, why) : null),
+      h('div', { class: 'grow' }, item.label, why && !item.done ? h('div', { class: 'muted small' }, why) : other ? h('div', { class: 'muted small' }, item.detail) : null,
+        !item.done && item.links.length ? h('div', { class: 'small also' }, item.links.map(([name, link]) => h('a', { href: link, target: '_blank', rel: 'noreferrer' }, name))) : null),
       item.done ? null : [
         item.link ? h('a', { class: 'button', href: item.link, target: '_blank', rel: 'noreferrer' }, item.link_text) : null,
-        item.setting === 'patch' && S.state.room.url ? h('button', { type: 'button', onclick: get }, 'Get file') : null,
-        item.use ? h('button', { type: 'button', title: item.use, onclick: () => set(item.use) }, 'Use the one found') : null,
+        item.setting === 'patch' && does.fetch ? h('button', { type: 'button', onclick: does.fetch }, 'Get file') : null,
+        item.use ? h('button', { type: 'button', title: item.use, onclick: () => does.set(item, item.use) }, 'Use the one found') : null,
         (item.setting || item.tool) && !item.use && S.state.app.can_browse ? h('button', { type: 'button', onclick: choose }, 'Choose') : null],
+      item.action === 'world' && (!item.done || other) ? h('button', { type: 'button', onclick: does.world }, 'Put in Archipelago') : null,
       item.can_tick ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: item.ticked,
-        onchange: (event) => { event.target.blur(); loadSetup(game, { tick: item.id, on: event.target.checked }); } }), 'I have this') : null);
+        onchange: (event) => { event.target.blur(); does.tick(item, event.target.checked); } }), 'I have this') : null);
   };
   const needed = items.filter((item) => !item.optional);
   const optional = items.filter((item) => item.optional);
   const ready = needed.filter((item) => item.done).length;
   return h('section', { class: 'setup' },
     h('h2', {}, 'Setup ', h('span', { class: ready === needed.length ? 'good' : 'muted' }, ready === needed.length ? 'Ready' : `${ready} of ${needed.length} ready`),
-      closable ? h('button', { type: 'button', onclick: () => { S.setupOpen = ''; renderPage(); } }, 'Close') : null),
+      does.close ? h('button', { type: 'button', onclick: does.close }, 'Close') : null),
     h('ul', { class: 'checklist' }, needed.map(row)),
     optional.length ? [h('h2', {}, 'Optional'), h('ul', { class: 'checklist' }, optional.map(row))] : null);
+}
+
+// Puts the world file in Archipelago. One that is there already is only replaced after a yes.
+async function installWorld(which) {
+  try {
+    await api('POST', '/api/library/install', which);
+  } catch (error) {
+    if (error.code !== 'exists') { say(error.message, true); return false; }
+    if (!window.confirm(error.message) || !await attempt(() => api('POST', '/api/library/install', { ...which, replace: true }))) return false;
+  }
+  say('World file is in Archipelago. Restart Archipelago if it is open.');
+  return true;
 }
 
 function setOption(game, change) {
@@ -1290,6 +1318,167 @@ function fillItems(top) {
   box.scrollTop = scrollTop;
 }
 
+// ---------------------------------------------------------------- games
+// Every game Archway can help with: how it is played and what it needs, before it is in a multiworld.
+const L = { list: null, find: '', key: '', view: null, busy: '', choices: null, asked: 0, all: false };
+const GAME_STATES = { ready: 'Set up by Archway', added: 'Added', core: 'In Archipelago', listed: '' };
+
+async function openLibrary() {
+  if (L.key) { showGame(L.key); return; }
+  renderLibrary();
+  const result = await attempt(() => api('GET', '/api/library'));
+  if (!result) return;
+  L.list = result.games;
+  if (!L.key) renderLibrary();
+}
+
+async function showGame(key, change) {
+  if (L.key !== key) Object.assign(L, { view: null, choices: null });
+  L.key = key;
+  L.asked += 1;
+  const mine = L.asked;
+  if (!L.view) { renderLibrary(); $('page-library').scrollTop = 0; }
+  const view = await attempt(() => api('POST', '/api/library/open', { key, ...change }));
+  if (mine !== L.asked) return;
+  if (!view) { L.key = ''; openLibrary(); return; }
+  L.view = view;
+  if (S.page === 'library') renderLibrary();
+  if (view.world && view.world.page && !change) {           // looked up now and then, without a word if nobody answers
+    const found = await api('POST', '/api/library/newer', { key, every: 21600 }).catch(() => null);
+    if (found && found.newer && L.view === view) { view.world.newer = found.newer; renderLibrary(); }
+  }
+}
+
+function leaveGame() { L.key = ''; L.view = null; L.choices = null; openLibrary(); }
+
+// Getting a game: from the list, from a link, or from a file. Each ends on the game's own page.
+async function getGame(path, body, doing) {
+  L.busy = doing;
+  renderLibrary();
+  const result = await attempt(() => api('POST', path, body));
+  L.busy = '';
+  if (result && result.choices) { L.choices = { ...result, path, body }; renderLibrary(); return; }
+  L.choices = null;
+  if (!result) { renderLibrary(); return; }
+  say(`${result.game} is ready to set up`);
+  L.view = null;
+  L.list = null;
+  L.find = '';
+  showGame(result.key);
+}
+
+async function openWorldFile() {
+  const picked = await attempt(() => api('POST', '/api/pick', { kind: 'file', title: 'Choose a world file', start: '', pattern: '*.apworld' }));
+  if (picked && picked.path) getGame('/api/library/file', { path: picked.path }, 'Reading the world file\u2026');
+}
+
+function choiceList() {
+  const { text, choices, path, body } = L.choices;
+  return h('div', { class: 'note' }, h('p', {}, text), h('div', { class: 'row wrap' }, choices.map((choice) =>
+    h('button', { type: 'button', title: choice.release, onclick: () => getGame(path, { ...body, file: choice.file }, 'Getting it from GitHub\u2026') }, choice.file.replace(/\.apworld$/, '')))),
+  h('button', { type: 'button', class: 'link', onclick: () => { L.choices = null; renderLibrary(); } }, 'Cancel'));
+}
+
+function renderLibrary() {
+  const page = draw('library', renderLibrary);
+  if (!page) return;
+  if (L.key) { renderLibraryGame(page); return; }
+  const line = (game) => h('button', { type: 'button', class: 'line', onclick: () => showGame(game.key) }, h('span', { class: 'grow' }, game.name),
+    game.stable ? null : h('span', { class: 'warn small' }, 'Unstable'), h('span', { class: 'muted small' }, GAME_STATES[game.state]));
+  const body = h('div', {});
+  const list = () => {
+    const wanted = L.find.trim().toLowerCase();
+    const games = L.list || [];
+    if (/^https:\/\/github\.com\//.test(wanted)) {
+      fill(body, h('div', { class: 'row' }, h('span', { class: 'grow muted' }, 'A game from its page on GitHub'),
+        h('button', { type: 'button', class: 'primary', onclick: () => getGame('/api/library/get', { link: L.find.trim() }, 'Getting it from GitHub\u2026') }, 'Get this game')));
+      return;
+    }
+    const part = (title, some) => (some.length ? [h('h2', {}, title, h('span', { class: 'count' }, some.length)), h('div', { class: 'lines' }, some.map(line))] : null);
+    if (wanted) {
+      const hits = games.filter((game) => game.name.toLowerCase().includes(wanted));
+      fill(body, hits.length ? h('div', { class: 'lines' }, hits.map(line)) : h('p', { class: 'muted' }, 'Not in the list. Open its .apworld, or paste the link to its page on GitHub above.'));
+      return;
+    }
+    const mine = games.filter((game) => ['ready', 'added'].includes(game.state));
+    fill(body, L.list ? null : h('p', { class: 'muted' }, 'Loading\u2026'), part('Set up in Archway', mine), part('Picked by our group', games.filter((game) => game.pick && !mine.includes(game))),
+      games.length ? h('details', { open: L.all, ontoggle: (event) => { L.all = event.target.open; } }, h('summary', {}, 'Every other game', h('span', { class: 'count' }, games.filter((game) => !game.pick && !mine.includes(game)).length)),
+        h('div', { class: 'lines' }, games.filter((game) => !game.pick && !mine.includes(game)).map(line))) : null);
+  };
+  const find = h('input', { type: 'text', class: 'grow', value: L.find, placeholder: 'Find a game, or paste a GitHub link', 'aria-label': 'Find a game', autocomplete: 'off', spellcheck: 'false',
+    oninput: (event) => { L.find = event.target.value; list(); } });
+  list();
+  fill(page, h('div', { class: 'settings library' }, h('h1', {}, 'Games'),
+    h('p', { class: 'muted' }, 'Pick a game to see what it needs and set it up, before you play it in a multiworld.'),
+    h('div', { class: 'row' }, find, S.state.app.can_browse ? h('button', { type: 'button', onclick: openWorldFile }, 'Open a world file') : null),
+    L.busy ? h('p', { class: 'muted' }, L.busy) : null, L.choices ? choiceList() : null, body));
+}
+
+function renderLibraryGame(page) {
+  const view = L.view;
+  const head = (...kids) => h('div', { class: 'bar sticky' }, h('button', { type: 'button', onclick: leaveGame }, 'Back'), kids);
+  if (!view) { fill(page, head(), h('div', { class: 'settings library' }, h('p', { class: 'muted' }, 'Loading\u2026'))); return; }
+  const { world, state } = view;
+  const get = () => getGame('/api/library/get', { key: view.key }, 'Getting it from GitHub\u2026');
+  const top = page.scrollTop;
+  fill(page, head(h('strong', { class: 'grow' }, view.name),
+    state === 'listed' && view.can_get ? h('button', { type: 'button', class: 'primary', disabled: !!L.busy, onclick: get }, 'Get this game') : null,
+    view.yaml ? h('button', { type: 'button', class: state === 'listed' ? '' : 'primary', onclick: () => { show('yamls'); startYaml(view.yaml); } }, 'Create yaml') : null,
+    world ? h('button', { class: 'more', type: 'button', 'aria-label': 'More', onclick: (event) => openMenu(event.currentTarget, [
+      world.page ? ['Look for a newer version', async () => {
+        const found = await attempt(() => api('POST', '/api/library/newer', { key: view.key }));
+        if (!found) return;
+        world.newer = found.newer;
+        if (!found.newer) say('This is the newest version');
+        renderLibrary();
+      }] : null,
+      ['Remove', async () => {
+        if (window.confirm(`Remove ${view.name} from Archway? What is installed on this computer stays.`) && await attempt(() => api('POST', '/api/library/remove', { key: view.key }), 'Removed')) { L.list = null; leaveGame(); }
+      }]]) }, '\u22ef') : null),
+  h('div', { class: 'settings library' },
+    L.busy ? h('p', { class: 'muted' }, L.busy) : null, L.choices ? choiceList() : null,
+    view.stable ? null : h('p', { class: 'warn' }, 'The community list calls this game unstable.'),
+    view.how ? h('p', {}, view.how) : null,
+    state === 'listed' ? h('p', {}, view.can_get ? 'Archway gets the world file from the game\u2019s page on GitHub, reads its setup guide, and makes the setup list from them. Nothing is installed.'
+      : 'The list has no download that Archway can use. If you have the game\u2019s .apworld, open it from the Games page.') : null,
+    state === 'core' && view.can_get ? h('p', { class: 'muted small' }, 'This game comes with Archipelago. There is also a version on GitHub, usually newer and still being tested. ', h('button', { type: 'button', class: 'link', disabled: !!L.busy, onclick: get }, 'Get that one')) : null,
+    world && world.newer ? h('div', { class: 'note' }, `${world.newer} is out. Everyone in a multiworld needs the version it was generated with. `, h('button', { type: 'button', disabled: !!L.busy, onclick: get }, 'Get it')) : null,
+    view.note ? h('p', { class: 'muted small' }, `Note in the community list: ${view.note}`) : null,
+    view.items.length ? checklist(view.items, {
+      schema: view.settings_schema,
+      set: async (item, path) => {
+        if (item.setting) { showGame(view.key, { settings: { [item.setting]: path } }); return; }
+        if (await attempt(() => api('POST', '/api/settings', { tools: { [item.tool]: path } }))) showGame(view.key);
+      },
+      world: async () => { if (await installWorld({ key: view.key })) showGame(view.key); },
+      tick: (item, on) => showGame(view.key, { tick: item.id, on }),
+    }) : null,
+    world && !view.yaml ? h('p', { class: 'muted small' }, 'Archway cannot read this game\u2019s yaml options. Make its yaml with the Options Creator in the Archipelago Launcher.') : null,
+    view.links.length || view.guide_page || world ? [h('h2', {}, 'Links'), h('div', { class: 'also' }, view.guide_page ? h('a', { href: view.guide_page, target: '_blank', rel: 'noreferrer' }, 'Setup guide') : null,
+      view.links.map(([name, link]) => h('a', { href: link, target: '_blank', rel: 'noreferrer' }, name)))] : null,
+    world ? h('p', { class: 'muted small' }, `World file: ${world.file}${world.version ? ` ${world.version}` : ''}${world.release ? `, from ${world.release}` : ''}`) : null,
+    view.guide.length ? h('details', { class: 'guide' }, h('summary', {}, 'The official setup guide'), guideBlocks(view.guide)) : null));
+  page.scrollTop = top;
+}
+
+// The guide comes as plain blocks of text and links, so nothing in it can act on this page.
+function guideBlocks(blocks) {
+  const inline = (parts) => parts.map((part) => {
+    const text = part.c ? h('code', {}, part.t) : part.b ? h('b', {}, part.t) : part.t;
+    return part.u ? h('a', { href: part.u, target: '_blank', rel: 'noreferrer' }, text) : text;
+  });
+  return blocks.map((block) => {
+    if (block.k === 'code') return h('pre', {}, block.text);
+    if (block.k === 'h') return h(block.level < 3 ? 'h2' : 'h3', {}, inline(block.parts));
+    if (block.k === 'li') {
+      const line = h('div', { class: 'li' }, h('span', { class: 'muted' }, block.n ? `${block.n}.` : '\u2022'), h('div', {}, inline(block.parts)));
+      line.style.marginLeft = `${block.depth * 20}px`;
+      return line;
+    }
+    return h('p', {}, inline(block.parts));
+  });
+}
+
 // ---------------------------------------------------------------- yamls
 // The yaml maker. Its page is redrawn only by what is done on it, never by news from the room,
 // so nothing typed is lost.
@@ -1333,21 +1522,12 @@ function renderYamlList() {
       if (await attempt(() => api('POST', '/api/yaml/world', { remove: game.id }), 'Removed')) loadYamls();
     } }, 'Remove') : null),
     h('td', { class: 'tight' }, h('button', { type: 'button', 'aria-label': `New yaml for ${game.game}`, onclick: () => startYaml(game.id) }, 'Create'))))));
-  const none = h('div', { class: 'row muted', hidden: true }, 'Not in the list. If you have the game\u2019s world file (.apworld), add it and Archway reads the options from it.');
+  const none = h('div', { class: 'row muted', hidden: true }, 'Not in the list. Find it under Games and get it there, or open its .apworld.');
   const filter = () => {
     const wanted = Y.find.trim().toLowerCase();
     let hits = 0;
     for (const row of table.querySelectorAll('tr')) { row.hidden = !row.dataset.find.includes(wanted); hits += row.hidden ? 0 : 1; }
     none.hidden = hits > 0;
-  };
-  const addWorld = async () => {
-    const picked = await attempt(() => api('POST', '/api/pick', { kind: 'file', title: 'Choose a world file', start: '', pattern: '*.apworld' }));
-    if (!picked || !picked.path) return;
-    const added = await attempt(() => api('POST', '/api/yaml/world', { path: picked.path }));
-    if (!added) return;
-    say(added.known ? `Archway already knew this version of ${added.game}` : `${added.game} added`);
-    await loadYamls();
-    startYaml(added.id);
   };
   fill($('page-yamls'), h('div', { class: 'settings' },
     Y.saved ? h('div', { class: 'row saved' }, h('span', { class: 'good grow' }, `Saved ${Y.saved}. Send it to whoever hosts.`),
@@ -1356,7 +1536,7 @@ function renderYamlList() {
     h('div', { class: 'row' }, h('input', { type: 'text', class: 'grow', value: Y.find, placeholder: `Find one of ${games.length} games`, 'aria-label': 'Find a game', autocomplete: 'off', spellcheck: 'false',
       oninput: (event) => { Y.find = event.target.value; filter(); },
       onkeydown: (event) => { const rows = [...table.querySelectorAll('tr:not([hidden])')]; if (event.key === 'Enter' && rows.length === 1) rows[0].querySelector('td:last-child button').click(); } }),
-    S.state.app.can_browse ? h('button', { type: 'button', onclick: addWorld }, 'Add a world file') : null),
+    S.state.app.can_browse ? h('button', { type: 'button', onclick: () => { show('library'); openWorldFile(); } }, 'Open a world file') : null),
     h('div', { class: 'games' }, table, none),
     h('h2', {}, 'Your yamls'),
     files.length ? h('table', {}, h('tbody', {}, files.map((file) => h('tr', {}, h('td', {}, file.name),

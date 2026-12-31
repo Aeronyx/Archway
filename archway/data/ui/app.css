@@ -262,6 +262,22 @@ a.button:hover { background: var(--raised); }
 .people { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
 .person { display: grid; gap: 4px; padding: 12px; text-align: left; align-content: start; }
 
+/* ------------------------------------------------------------------ games */
+.library { padding-top: 16px; }
+.library h1 { font-size: 18px; margin: 0; }
+.lines { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 0 20px; }
+.line { display: flex; align-items: center; gap: 8px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; padding: 8px 4px; text-align: left; min-height: 36px; }
+.line:hover { background: var(--raised); }
+.library .warn { color: var(--warn); }
+.library summary { cursor: pointer; font-weight: 600; margin: 22px 0 8px; }
+.also { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.wrap { flex-wrap: wrap; }
+.guide .li { display: flex; gap: 8px; margin: 4px 0; }
+.guide .li > span { flex: none; }
+.guide p, .guide .li { overflow-wrap: anywhere; line-height: 1.5; }
+.guide pre { overflow: auto; background: var(--side); padding: 8px; }
+.guide h3 { font-size: 13px; margin: 14px 0 4px; }
+
 /* a narrow window: the side shrinks to its pictures */
 @media (max-width: 640px) {
   #side { width: 84px; }

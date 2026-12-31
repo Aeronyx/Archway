@@ -18,7 +18,7 @@ support for a game should mean writing a profile, not code.
                            {"via": "ingame"}                  the player types it into the game; the page
                                                               offers the address and slot name to copy
     steps                what to start, in order: {"start": exe, "args": [...], "cwd": ...}
-                         or {"open": "steam://..."}
+                         or {"open": "steam://..."}; "unless": a setting, to leave a step out when that is set
                          or {"modded": true}, the game with the mods described by "mods"
     mods                 for a game whose mods are in a mod manager, see mods.py:
                          {"folder": ..., "needs": ..., "exe": ..., "steam": ...}
@@ -86,6 +86,8 @@ def _check(profile: dict, origin: str) -> dict:
             raise ProfileError(f'{origin}: every setup item needs an "id" and a "label"')
         if not str(item.get("link") or "https://").startswith("https://"):
             raise ProfileError(f'{origin}: setup links must start with https://')
+        if not all(str(link).startswith("https://") for _name, link in item.get("links") or []):
+            raise ProfileError(f'{origin}: setup links must start with https://')
     return profile
 
 
@@ -131,6 +133,11 @@ class Profiles:
             self.all[profile["id"]] = profile
         return self
 
+    def add(self, profile: dict) -> dict:
+        """One made while Archway runs, from a game's world file and guide (library.py)."""
+        self.all[profile["id"]] = _check(profile, profile.get("id", "profile"))
+        return self.all[profile["id"]]
+
     def get(self, profile_id: str) -> Optional[dict]:
         return self.all.get(profile_id)
 
@@ -143,4 +150,5 @@ class Profiles:
 
     def summary(self) -> list[dict]:
         return [{"id": p["id"], "name": p["name"], "about": p["about"], "ap_games": p["ap_games"],
-                 "generic": not p["ap_games"]} for p in self.all.values()]
+                 "generic": not p["ap_games"]}
+                for p in self.all.values() if not p.get("made")]

@@ -5,11 +5,14 @@ The items are data, in data/setup/<profile id>.json (or under "setup" in a playe
     id, label     what the player needs
     note          one line on how, shown while the item is missing
     link          where to get it; link_text names the button
+    links         more places, as [name, link]
+    action        "world": Archway can put the game's world file in Archipelago itself
     optional      not counted towards "ready"
     use           {"setting": path}: offer this path for a setting when the file exists
     check         how Archway can tell (without one, only the player can):
                     {"archipelago": true}            its launcher is there
-                    {"world": "sotn"}                a world is installed in Archipelago
+                    {"world": "sotn"}                a world is installed in Archipelago; with "newest", whether
+                                                     it is the version Archway has
                     {"setting": "exe"}               a path of this game's profile is set and exists
                     {"tool": "poptracker"}           a program shared by all games is set and exists
                     {"host": "sotn_settings.rom_file"}  a file named in Archipelago's host.yaml exists
@@ -151,6 +154,8 @@ class Checker:
                     path = os.path.join(folder, place, check["world"])
                     if os.path.isfile(path + ".apworld"):
                         version = world_version(path + ".apworld")
+                        if version and check.get("newest") and version != check["newest"]:
+                            return True, f"Version {version} is installed, Archway has {check['newest']}"
                         return True, f"Version {version}" if version else ""
                     if os.path.isdir(path):
                         return True, ""
@@ -200,6 +205,8 @@ class Checker:
                 "link": item.get("link", ""), "link_text": item.get("link_text", "Download"),
                 "found": found, "detail": detail, "can_tick": can_tick and not found,
                 "ticked": can_tick and item["id"] in self.ticked, "setting": "", "tool": check.get("tool", ""), "use": "",
+                "links": item.get("links", []), "action": item.get("action", ""),
+                "room": check.get("setting") == "patch" or any("{patch" in pattern for pattern in check.get("files", [])),      # only a room has it
             }
             row["done"] = row["found"] or row["ticked"]
             if check.get("setting") in self.profile.get("settings", {}):

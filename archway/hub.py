@@ -11,6 +11,7 @@ import copy
 import logging
 import os
 import pkgutil
+import re
 import sys
 import time
 import uuid
@@ -26,6 +27,7 @@ from .history import History
 from .httpd import EventStream, HttpError, HttpServer, Request, Response, json_response
 from .items import ItemBook, listing, settings
 from .launch import LaunchError, Launcher, expand, set_patch_server
+from .library import Library, LibraryProblem
 from .players import owners
 from .profiles import Profiles
 from .sitelog import SiteLog
@@ -88,14 +90,13 @@ class Hub:
         self._generated: tuple[str, dict] = ("", {})   # seed, and what each slot gets, from the host's own file
         self.sitelog: Optional[SiteLog] = None        # what every player found, for a room with a link
         self._site_lock = asyncio.Lock()
+        self._library_lock = asyncio.Lock()
         self._setup: dict[str, Optional[dict]] = {}   # game id -> how far its setup checklist is
         self.art = art.Art(os.path.join(os.path.dirname(config.path), "archway-art"))
         self._art: dict[str, dict] = {}               # game id -> where its pictures are, see art.py
         self._art_asked: set = set()                  # (profile, kind) looked for on the web since Archway started
-        for room in config.rooms:                     # a game that has got a profile of its own since it was added
-            for game in room["games"]:
-                if game["profile"] == "ap_ingame":
-                    game["profile"] = profiles.match(game["ap_game"]) or "ap_ingame"
+        self.library = Library(os.path.join(os.path.dirname(config.path), "archway-games"), profiles)
+        self._own_profiles()
         self._open_history()
 
     # ------------------------------------------------------------------ small helpers
@@ -249,6 +250,72 @@ class Hub:
 
     def _publish_games(self) -> None:
         self.publish("games", {"games": [self.game_view(g) for g in self.config.games], "rooms": self.rooms_view()})
+
+    # ------------------------------------------------------------------ the Games page
+    def _own_profiles(self) -> bool:
+        """Give the games in the player's rooms the profile written for them, where there is one now, and a general one where it is gone."""
+        changed = False
+        for game in [game for room in self.config.rooms for game in room["games"]]:
+            better = self.profiles.match(game["ap_game"]) if game.get("ap_game") else None
+            if game["profile"].startswith("ap_") and better or not self.profiles.get(game["profile"]) and re.match("(own|core)_", game["profile"]):
+                game["profile"] = better or ("ap_patch" if game.get("settings", {}).get("patch") else "ap_ingame" if game.get("settings", {}).get("game_exe") else "ap_component")
+                changed = True
+        return changed
+
+    async def library_view(self, key: str, change: Optional[dict] = None) -> dict:
+        """One game: how it is played, what it needs and what of that is there."""
+        view = self.library.view(key, self.ap_dir)
+        profile = self.profiles.get(view["profile"])
+        view["yaml"] = self.book.by_game(view["game"]) if view["game"] else None
+        view["items"], view["settings_schema"] = [], profile.get("settings", {}) if profile else {}
+        if not profile:
+            return view
+        chosen = self.config.data["library"].get(profile["id"])
+        if not isinstance(chosen, dict):                    # what was set up for a room holds here too
+            same = next((game for room in reversed(self.config.rooms) for game in room["games"] if game["profile"] == profile["id"]), None)
+            chosen = {name: value for name, value in same["settings"].items() if name != "patch"} if same else {}
+        if change:
+            if "tick" in change:
+                ticked = self.config.data["ticked"].setdefault(profile["id"], [])
+                if change["tick"] in ticked:
+                    ticked.remove(change["tick"])
+                if change.get("on") and any(item["id"] == change["tick"] for item in profile["setup"]):
+                    ticked.append(change["tick"])
+            for name, value in (change.get("settings") or {}).items():
+                if name in profile["settings"] and name != "patch":
+                    chosen[name] = str(value).strip().strip('"')
+                    self.config.data["library"][profile["id"]] = chosen
+            self._save()
+        checker = setup.Checker(self.launcher, {"id": "", "settings": chosen}, profile, list(self.config.data["ticked"].get(profile["id"], [])))
+        view["items"] = [row for row in await asyncio.to_thread(checker.run) if not row["room"]]
+        return view
+
+    async def library_do(self, work: Any, *args: Any) -> Any:
+        """Run something of the library that may take a while; what it reports as a problem reaches the page."""
+        try:
+            return await asyncio.to_thread(work, *args)
+        except LibraryProblem as exc:
+            if exc.choices:
+                return {"choices": exc.choices, "text": str(exc)}
+            raise HttpError(409, str(exc), exc.code) from exc
+        except OSError as exc:
+            raise HttpError(500, f"Could not write the file: {exc}") from exc
+
+    async def library_take(self, work: Any, *args: Any) -> dict:
+        """Get a game into the library: its setup, and its options for the yaml maker."""
+        async with self._library_lock:
+            taken = await self.library_do(work, *args)
+        if "choices" in taken:
+            return taken
+        try:
+            await asyncio.to_thread(self.book.add, taken["file"])
+        except (yamls.YamlProblem, OSError) as exc:
+            log.info("no yaml options for %s: %s", taken["game"], exc)
+        if self._own_profiles():
+            self._save()
+        self._publish_games()
+        self._spawn(self.refresh_setup())
+        return {"key": taken["key"], "game": taken["game"]}
 
     # ------------------------------------------------------------------ player yamls
     @property
@@ -1180,6 +1247,49 @@ class Hub:
                 self._spawn(self._auto_feed(game["slot"]))        # the game logs this slot in anyway: make the log live
             return json_response({"started": True, "copied": copied, "plan": plan.as_dict()})
 
+        async def library_list(_request: Request) -> Response:
+            return json_response({"games": self.library.list()})
+
+        async def library_open(request: Request) -> Response:
+            body = request.json()
+            try:
+                return json_response(await self.library_view(str(body.get("key", "")), body if "tick" in body or "settings" in body else None))
+            except LibraryProblem as exc:
+                raise HttpError(404, str(exc), exc.code) from exc
+
+        async def library_get(request: Request) -> Response:
+            body = request.json()
+            key, link, file = (str(body.get(name) or "") for name in ("key", "link", "file"))
+            if link:
+                return json_response(await self.library_take(self.library.get_link, link, None, file))
+            return json_response(await self.library_take(self.library.get_listed, key, file))
+
+        async def library_file(request: Request) -> Response:
+            path = str(request.json().get("path", ""))
+            if not path.lower().endswith(".apworld"):
+                raise HttpError(400, "Choose an .apworld file.", "input")
+            return json_response(await self.library_take(self.library.take, path))
+
+        async def library_newer(request: Request) -> Response:
+            body = request.json()
+            return json_response({"newer": await self.library_do(self.library.look_for_newer, str(body.get("key", "")), float(body.get("every") or 0))})
+
+        async def library_install(request: Request) -> Response:
+            body = request.json()
+            own = self.library.own.get(str(body.get("profile") or "")) or (await self.library_do(self.library.find, str(body.get("key", ""))))[2]
+            if not own:
+                raise HttpError(409, "Get the game first.", "setup")
+            path = await self.library_do(self.library.install, own, self.ap_dir, bool(body.get("replace")))
+            self._spawn(self.refresh_setup())
+            return json_response({"path": path})
+
+        async def library_remove(request: Request) -> Response:
+            await self.library_do(self.library.remove, str(request.json().get("key", "")))
+            if self._own_profiles():
+                self._save()
+            self._publish_games()
+            return json_response({"removed": True})
+
         async def yaml_list(_request: Request) -> Response:
             return json_response({"games": self.book.catalog(), "files": self.yaml_files(), "folder": self.yaml_folder})
 
@@ -1346,6 +1456,13 @@ class Hub:
         server.add("POST", r"/api/games/([a-z0-9\-]+)/play", game_play)
         server.add("GET", r"/api/games/([a-z0-9\-]+)/art/(cover|hero)", game_art)
         server.add("POST", r"/api/games/([a-z0-9\-]+)/art", game_art_set)
+        server.add("GET", "/api/library", library_list)
+        server.add("POST", "/api/library/open", library_open)
+        server.add("POST", "/api/library/get", library_get)
+        server.add("POST", "/api/library/file", library_file)
+        server.add("POST", "/api/library/newer", library_newer)
+        server.add("POST", "/api/library/install", library_install)
+        server.add("POST", "/api/library/remove", library_remove)
         server.add("GET", "/api/yaml", yaml_list)
         server.add("GET", r"/api/yaml/options/([a-z0-9_]+)", yaml_options)
         server.add("POST", "/api/yaml/world", yaml_world)
