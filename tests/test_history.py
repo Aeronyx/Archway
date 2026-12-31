@@ -18,6 +18,7 @@ import mock_site                                                          # noqa
 from archway import apclient, feed as feedlib, hub as hublib                                         # noqa: E402
 from archway.history import History                                       # noqa: E402
 from archway.httpd import HttpServer                                      # noqa: E402
+from archway.items import ItemBook                                         # noqa: E402
 from archway.hub import Hub                                               # noqa: E402
 from tests.fakes import GAMES, FakeApServer, FakeWsServer, closed_port                                     # noqa: E402
 from tests.test_local import QuietSite, Sandbox, post                               # noqa: E402
@@ -206,6 +207,23 @@ class Site(Rooms):
             hint = hub.feed.hints["Ann"][0]
             self.assertEqual((hint["receiving_name"], hint["item"], hint["finding_name"], hint["location"], hint["found"], hint["status"]),
                              ("Ann", "Shield", "Ben", "Roof", False, 30))
+            self.assertFalse(any(p.get("cmd") == "Connect" for p in server.received))
+
+    async def test_the_items_follow_the_yaml_settings_from_the_site(self) -> None:
+        async with FakeApServer() as server:
+            mock_site.LIVE_PORT = server.port
+            hub = self.hub(server.port)
+            hub.items = ItemBook({"Alpha": {"items": {"Shield": [1, 0, 1, 50, 1, 0], "Trap Door": [1, 0, 1, 0, 0, 1]},
+                                            "rules": [["shields", "=", 1, [1, 1], [0, 0]], ["traps", "=", 1, [1, 1], [0, 0]]]}})
+            self.tracker["/api/slot_data_tracker/x"] = [{"player": 1, "slot_data": {"options": {"shields": True, "traps": False}, "secret": "x"}},
+                                                        {"player": 2, "slot_data": {}}]
+            await hub.room_set(self.base + "/room/UPsettings")
+            hub.config.add_game("ap_component", "Ann")
+            await hub.refresh_site()
+            self.assertEqual(hub.sitelog.told["1"], {"shields": 1, "traps": 0})                   # and nothing else is kept
+            rows = {row["name"]: row for row in (await hub.item_list("Ann"))["items"]}
+            self.assertEqual([(rows[name]["min"], rows[name]["max"]) for name in ("Shield", "Trap Door")], [(1, 1), (0, 0)])
+            self.assertEqual(rows["Sword"]["got"], 1)
             self.assertFalse(any(p.get("cmd") == "Connect" for p in server.received))
 
     async def test_a_site_that_answers_nonsense_changes_nothing(self) -> None:

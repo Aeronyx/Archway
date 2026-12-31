@@ -18,13 +18,13 @@ import zlib
 from collections import Counter
 from typing import Any, Optional
 
-from . import __version__, art, patches, room as roomlib, setup, steam, system, update, yamls
+from . import __version__, art, multidata, patches, room as roomlib, setup, steam, system, update, yamls
 from .apclient import DataPackage
 from .config import Config, ConfigError
 from .feed import FeedError, FeedService
 from .history import History
 from .httpd import EventStream, HttpError, HttpServer, Request, Response, json_response
-from .items import ItemBook, listing
+from .items import ItemBook, listing, settings
 from .launch import LaunchError, Launcher, expand, set_patch_server
 from .profiles import Profiles
 from .sitelog import SiteLog
@@ -82,6 +82,7 @@ class Hub:
         self._clients: Optional[list[str]] = None
         self._book: Optional[yamls.OptionBook] = None # the options for the yaml maker, read when first needed
         self.items = ItemBook()
+        self._generated: tuple[str, dict] = ("", {})   # seed, and what each slot gets, from the host's own file
         self.sitelog: Optional[SiteLog] = None        # what every player found, for a room with a link
         self._site_lock = asyncio.Lock()
         self._setup: dict[str, Optional[dict]] = {}   # game id -> how far its setup checklist is
@@ -309,7 +310,7 @@ class Hub:
             history = History(os.path.join(os.path.dirname(self.config.path), "archway-history"), seed)
             self.feed.open_history(history)
             if not self.sitelog or self.sitelog.history.name != history.name:
-                self.sitelog = SiteLog(history, self.datapackage)
+                self.sitelog = SiteLog(history, self.datapackage, lambda game: self.items.wanted(game))
 
     # ------------------------------------------------------------------ the site's trackers
     def site_view(self) -> dict:
@@ -849,7 +850,7 @@ class Hub:
             raise HttpError(409, f"Could not send: {exc}", "feed") from exc
         return {"sent": how}
 
-    def item_list(self, slot: str) -> dict:
+    async def item_list(self, slot: str) -> dict:
         """The items of a slot's game, how important they are and how many it has. Asks nobody."""
         sitelog = self.sitelog
         mine = next((game for game in self.config.games if game["slot"] == slot), None)
@@ -868,12 +869,20 @@ class Hub:
         for name, flags in [*received, *((hint["item"], hint["flags"]) for hint in hints)]:
             seen[name] = seen.get(name, 0) | flags
         names = self.feed.item_names(slot) or (sitelog.item_names(game) if sitelog else [])
-        known = self.items.game(game)
-        rows = {row["name"]: row for row in listing(known, names, Counter(name for name, _flags in received), seen)}
+        told = settings(self.feed.told(slot)) or (sitelog.told.get(str(number), {}) if sitelog else {})
+        seed = self.config.room.get("seed", "")
+        if self._generated[0] != seed:
+            self._generated = (seed, await asyncio.to_thread(multidata.counts, os.path.join(self.ap_dir, "output"), seed))
+        exact = {self.datapackage.item_name(game, item): many for item, many in self._generated[1].get(number, {}).items()} if names else {}
+        known = self.items.game(game, told)
+        rows = {row["name"]: row for row in listing(known, names, Counter(name for name, _flags in received), seen, exact)}
         for hint in hints:
             if not hint["found"] and hint["item"] in rows:
                 rows[hint["item"]]["hints"].append({key: hint[key] for key in ("finding_name", "location", "entrance")})
-        return {"slot": slot, "game": game, "known": bool(known), "items": list(rows.values())}
+        checks = self.feed.open_checks(slot)
+        if checks is None:
+            checks = self.datapackage.location_names(game)
+        return {"slot": slot, "game": game, "known": bool(known), "items": list(rows.values()), "checks": checks}
 
     # ------------------------------------------------------------------ routes
     def register(self, server: HttpServer) -> None:
@@ -1159,10 +1168,10 @@ class Hub:
 
         async def hint_request(request: Request) -> Response:
             body = request.json()
-            item = str(body.get("item", "")).strip()
-            if not item:
-                raise HttpError(400, "Name the item.", "input")
-            return json_response(await self.feed_say(str(body.get("slot", "")), f"!hint {item}"))
+            item, check = (str(body.get(key, "")).strip() for key in ("item", "check"))
+            if not item and not check:
+                raise HttpError(400, "Name the item or the check.", "input")
+            return json_response(await self.feed_say(str(body.get("slot", "")), f"!hint {item}" if item else f"!hint_location {check}"))
 
         async def site_log(_request: Request) -> Response:
             """What every player found so far, newest first."""
@@ -1183,11 +1192,8 @@ class Hub:
             entries = await asyncio.to_thread(history.entries, 5000) if history else list(self.feed.entries)
             return json_response({"entries": entries})
 
-        async def item_names(request: Request) -> Response:
-            return json_response({"items": self.feed.item_names(request.query.get("slot", ""))})
-
         async def item_list(request: Request) -> Response:
-            return json_response(self.item_list(request.query.get("slot", "")))
+            return json_response(await self.item_list(request.query.get("slot", "")))
 
         async def settings_set(request: Request) -> Response:
             body = request.json()
@@ -1264,7 +1270,6 @@ class Hub:
         server.add("POST", "/api/feed/disconnect", feed_disconnect)
         server.add("POST", "/api/feed/say", feed_say)
         server.add("POST", "/api/hints/request", hint_request)
-        server.add("GET", "/api/items", item_names)
         server.add("GET", "/api/items/list", item_list)
         server.add("GET", "/api/history", history_all)
         server.add("GET", "/api/log", site_log)

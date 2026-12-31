@@ -128,11 +128,14 @@ One session logs in as one of the player's slots with the `TextOnly` tag and `it
 - the hint lists of **all** the player's slots, read from the server's data storage (`_read_hints_<team>_<slot>`) and kept current with `SetNotify`;
 - that slot's hint points, and the cost of a hint computed the way the server does.
 
-**The Items page** needs to know which items matter before anybody has found or hinted one, and the server does not tell. `data/items.json` has it for about a hundred games, made by `tools/build_items.py <copy of Archipelago>`: each game is generated alone up to 27 times, with its default yaml and with random options. Per item it keeps
+**The Items page** needs to know which items matter before anybody has found or hinted one, and the server does not tell. `data/items.json` has it for about a hundred games, made by `tools/build_items.py <copy of Archipelago>`: each game is generated alone up to about 240 times, with its default yaml and with random options. Per item it keeps
 
 - its flags (progression, useful, trap);
-- the fewest and the most copies seen. Fewest 0 means the item depends on the yaml, which nobody tells a client, so the page lists it apart;
-- its weight: the percentage of checks that the world's own logic keeps out of reach without that item, and whether the goal is. The page calls an item most important if the goal or 2% of the checks hang on it.
+- the fewest and the most copies seen;
+- its weight: the percentage of checks that the world's own logic keeps out of reach without that item, and whether the goal is. The page calls an item most important if the goal or 2% of the checks hang on it;
+- where the yaml decides how many there are, a rule for it (`tools/item_rules.py`): a small decision tree over the slot data, kept only if it also fits worlds it was not made from.
+
+So the list follows the player's yaml. The slot data comes from the room's page (`/api/slot_data_tracker`) or the live session; only the settings the rules ask for are kept. On the host's own PC `multidata.py` reads the exact numbers from Archipelago's `output/AP_<seed>.zip`, and nothing else from it. An item that stays undecided, because a world picks it at random or does not tell the setting, is listed apart.
 
 What a slot has comes from its session or from the site's tracker, whichever has more (`hub.item_list`), so the page needs no connection. Hint points do: `feed.points` keeps the last ones told, also by a short-lived session. Asking for an item that is not in the world costs nothing.
 

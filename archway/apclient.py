@@ -82,6 +82,9 @@ class DataPackage:
         locations = {int(v): k for k, v in (data.get("location_name_to_id") or {}).items()}
         self._games[game] = {"checksum": checksum, "items": items, "locations": locations}
 
+    def location_names(self, game: str) -> list[str]:
+        return sorted(self._games.get(game, {}).get("locations", {}).values(), key=str.lower)
+
     def item_name(self, game: str, item_id: int) -> str:
         for g in (game, "Archipelago"):
             name = self._games.get(g, {}).get("items", {}).get(item_id)
@@ -108,7 +111,8 @@ class ApSession:
 
     def __init__(self, address: str, slot_name: str, password: str = "", *, datapackage: DataPackage,
                  on_event: Optional[EventHandler] = None, items_handling: int = 0b111,
-                 tags: Iterable[str] = ("TextOnly",), client_uuid: str = "", game: str = "", seed: str = "") -> None:
+                 tags: Iterable[str] = ("TextOnly",), client_uuid: str = "", game: str = "", seed: str = "",
+                 want_settings: bool = False) -> None:
         self.address = address
         self.slot_name = slot_name
         self.password = password
@@ -117,6 +121,7 @@ class ApSession:
         self.items_handling = items_handling
         self.tags = list(tags)
         self.game = game                      # empty for a text-only client: the server skips game validation
+        self.slot_data: Optional[dict] = {} if want_settings else None      # what the game's own client is told
         self.seed = seed                      # the multiworld that must answer; "" for any
         self.client_uuid = client_uuid or _uuid.uuid4().hex
 
@@ -271,7 +276,7 @@ class ApSession:
         await self.send([{
             "cmd": "Connect", "password": self.password or None, "name": self.slot_name, "game": self.game,
             "uuid": self.client_uuid, "version": version, "items_handling": self.items_handling,
-            "tags": self.tags, "slot_data": False,
+            "tags": self.tags, "slot_data": self.slot_data is not None,
         }])
 
     async def _handle(self, packet: dict) -> None:
@@ -302,6 +307,8 @@ class ApSession:
             self.slot = packet.get("slot", 0)
             self.slot_info = {int(k): {"name": v.get("name", ""), "game": v.get("game", ""), "type": v.get("type", 1)}
                               for k, v in (packet.get("slot_info") or {}).items()}
+            if self.slot_data is not None and isinstance(packet.get("slot_data"), dict):
+                self.slot_data = packet["slot_data"]
             self._read_players(packet.get("players"))
             self.hint_points = packet.get("hint_points")
             self.checked_ids = {int(i) for i in packet.get("checked_locations") or []}

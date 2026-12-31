@@ -74,7 +74,7 @@ const S = {
   state: null, page: 'game', game: '', setupOpen: '', setups: {}, setupAsk: {}, busy: {}, dirty: {},
   players: null, picked: new Set(), playersAsked: false, rawConfig: null, menuAnchor: null, roomNote: null,
   tab: 'log', slot: '', feedState: '', entries: [], unread: 0, allHistory: false, log: null, limit: 500, newSince: 0, onlyMine: false, older: false,
-  hintSort: ['status', true], showFound: false, itemNames: {}, updating: false,
+  hintSort: ['status', true], showFound: false, updating: false,
   items: null, itemFind: '', itemsAll: false, itemsOpen: {}, spend: '', noSide: localStorage.getItem('archway-side') === 'off',
 };
 const $ = (id) => document.getElementById(id);
@@ -213,7 +213,7 @@ function handle(message) {
   const st = S.state;
   if (message.type === 'hello') {
     if (S.state && S.state.room.id !== message.state.room.id) {      // another room: nothing carries over
-      Object.assign(S, { game: '', setups: {}, players: null, picked: new Set(), playersAsked: false, unread: 0, slot: '', itemNames: {}, items: null, itemFind: '', log: null, newSince: 0 });
+      Object.assign(S, { game: '', setups: {}, players: null, picked: new Set(), playersAsked: false, unread: 0, slot: '', items: null, itemFind: '', log: null, newSince: 0 });
     }
     S.state = message.state;
     S.entries = message.state.entries || [];
@@ -285,7 +285,7 @@ function show(page, options) {
   renderNews();
   if (page === 'game') loadSetup(currentGame());
   if (viewing('log')) { S.limit = LINES; openLog(); }
-  if (viewing('items')) loadItems();
+  if (page === 'archipelago') loadItems();
 }
 
 // The Archipelago page can have the window to itself, for a log on a second monitor. Only there: every
@@ -836,7 +836,7 @@ function renderArchipelago() {
       h('button', { type: 'button', class: 'side', title: S.noSide ? 'Show games' : 'Hide games', 'aria-label': S.noSide ? 'Show games' : 'Hide games', onclick: toggleSide }, S.noSide ? '\u00bb' : '\u00ab'),
       h('nav', { 'aria-label': 'Views' }, tab('log', 'Log'), tab('items', 'Items'), tab('hints', 'Hints')), h('span', { class: 'grow' }),
       h('span', { class: 'muted' }, feed.state === 'connected' ? 'Live' : feed.state === 'connecting' ? '' : site.multiworld ? 'Updates once a minute' : ''),
-      slots.length > 1 ? h('select', { 'aria-label': 'Slot', value: S.slot, onchange: (event) => { S.slot = event.target.value; event.target.blur(); renderPage(); if (viewing('items')) loadItems(); } },
+      slots.length > 1 ? h('select', { 'aria-label': 'Slot', value: S.slot, onchange: (event) => { S.slot = event.target.value; event.target.blur(); renderPage(); loadItems(); } },
         slots.map((slot) => h('option', { value: slot }, slot))) : null,
       h('button', { type: 'button', disabled: !S.slot, onclick: () => attempt(() => api('POST', joined ? '/api/feed/disconnect' : '/api/feed/connect', { slot: S.slot })) },
         feed.state === 'connecting' ? 'Connecting\u2026' : joined ? 'Disconnect' : 'Connect'),
@@ -846,6 +846,88 @@ function renderArchipelago() {
   if (S.tab === 'items') fillItems(top);
 }
 
+// ---------------------------------------------------------------- autofill
+// As in Archipelago's own client: names appear while typing, the matching letters in bold. Arrow keys
+// choose, Enter or Tab or a click fills the name in, and Enter again sends it.
+const COMMANDS = ['!hint ', '!hint_location ', '!missing', '!checked', '!remaining', '!players', '!status', '!release', '!collect', '!getitem ', '!alias ', '!countdown ', '!help'];
+const SUGGESTED = 40;
+const forSlot = () => (S.items && S.items.slot === S.slot ? S.items : { items: [], checks: [] });
+const matters = (item) => (item.known && item.max === 0 && !item.got ? -1 : item.flags & 1 ? 2 : item.flags & 2 ? 1 : 0);
+const itemChoices = () => forSlot().items.filter((item) => matters(item) >= 0).map((item) => ({ name: item.name, colour: 'p-item ' + itemClass(item.flags), rank: matters(item) }));
+const checkChoices = () => forSlot().checks.map((name) => ({ name, colour: 'p-location', rank: 0, note: 'check' }));
+
+function isCheck(text) {
+  const { items, checks } = forSlot();
+  const same = (name) => name.toLowerCase() === text.toLowerCase();
+  return !items.some((item) => same(item.name)) && checks.some(same);
+}
+
+function commandChoices(text) {
+  const hint = /^!hint(_location)?\s+/i.exec(text);
+  if (hint) return { start: hint[0].length, find: text.slice(hint[0].length), from: hint[1] ? checkChoices() : itemChoices() };
+  return { start: 0, find: /^![a-z_]*$/i.test(text) ? text : '', from: COMMANDS.map((name) => ({ name, colour: '', rank: 0 })) };
+}
+
+function suggestions(find, from) {
+  const text = find.trim().toLowerCase();
+  if (!text) return [];
+  const place = (name) => {
+    const at = name.toLowerCase().indexOf(text);
+    return at < 0 ? 9 : at === 0 ? 0 : /[^\p{L}\p{N}]/u.test(name[at - 1]) ? 1 : 2;       // the start, the start of a word, anywhere
+  };
+  return from.map((choice) => ({ ...choice, place: place(choice.name) })).filter((choice) => choice.place < 9)
+    .sort((a, b) => a.place - b.place || b.rank - a.rank || a.name.localeCompare(b.name)).slice(0, SUGGESTED);
+}
+
+function autofill(input, choicesFor) {
+  const list = h('div', { class: 'suggest', role: 'listbox', hidden: true });
+  let shown = [];
+  let at = -1;
+  const close = () => { list.hidden = true; shown = []; at = -1; };
+  const choose = (index) => {
+    input.value = input.value.slice(0, choicesFor(input.value).start) + shown[index].name;
+    close();
+    input.focus();
+    if (input.value.endsWith(' ')) open();
+  };
+  const mark = (index) => {
+    at = index;
+    [...list.children].forEach((row, i) => { row.classList.toggle('on', i === at); row.setAttribute('aria-selected', i === at); if (i === at) row.scrollIntoView({ block: 'nearest' }); });
+  };
+  function open() {
+    const { find, from } = choicesFor(input.value);
+    const text = find.trim();
+    shown = suggestions(find, from);
+    if (!shown.length || shown.some((choice) => choice.name.trim().toLowerCase() === text.toLowerCase())) { close(); return; }
+    fill(list, shown.map((choice, i) => {
+      const start = choice.name.toLowerCase().indexOf(text.toLowerCase());
+      return h('div', { role: 'option', onmousedown: (event) => { event.preventDefault(); choose(i); } },
+        h('span', { class: choice.colour }, choice.name.slice(0, start), h('b', {}, choice.name.slice(start, start + text.length)), choice.name.slice(start + text.length)),
+        choice.note ? h('span', { class: 'muted' }, choice.note) : null);
+    }));
+    list.hidden = false;
+    mark(0);
+  }
+  input.setAttribute('autocomplete', 'off');
+  input.addEventListener('focus', async () => {
+    if (forSlot().items.length) return;
+    await loadItems();
+    if (document.activeElement === input) open();              // something was typed before the names were there
+  });
+  input.addEventListener('input', open);
+  input.addEventListener('blur', close);
+  input.addEventListener('keydown', (event) => {
+    if (list.hidden) return;
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (step) mark((at + step + shown.length) % shown.length);
+    else if (event.key === 'Enter' || event.key === 'Tab') choose(at);
+    else if (event.key === 'Escape') close();
+    else return;
+    event.preventDefault();
+  });
+  return h('span', { class: 'autofill grow' }, input, list);
+}
+
 function commandLine() {
   return h('form', { class: 'say', onsubmit: async (event) => {
     event.preventDefault();
@@ -853,7 +935,7 @@ function commandLine() {
     const text = input.value.trim();
     if (text && await attempt(() => api('POST', '/api/feed/say', { slot: S.slot, text }))) input.value = '';
   } },
-  h('input', { type: 'text', name: 'text', class: 'grow', placeholder: `Message or !command as ${S.slot}`, 'aria-label': 'Message or !command', autocomplete: 'off', disabled: !S.slot }),
+  autofill(h('input', { type: 'text', name: 'text', class: 'grow', placeholder: `Message or !command as ${S.slot}`, 'aria-label': 'Message or !command', disabled: !S.slot }), commandChoices),
   h('button', { type: 'submit', disabled: !S.slot }, 'Send'),
   h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: S.onlyMine, onchange: (event) => { S.onlyMine = event.target.checked; event.target.blur(); fillLog(true); } }), 'Only mine'));
 }
@@ -950,25 +1032,12 @@ function allHints() {
   return [...found.values()].sort((a, b) => (key === 'status' ? way * (rank(a) - rank(b)) : way * a[key].localeCompare(b[key])) || a.item.localeCompare(b.item));
 }
 
-async function loadItemNames(slot) {
-  if (!slot || S.itemNames[slot]) return;
-  try {
-    const result = await api('GET', '/api/items?slot=' + encodeURIComponent(slot));
-    if (result.items.length) {
-      S.itemNames[slot] = result.items;
-      const list = $('item-names');
-      if (list && S.slot === slot) fill(list, result.items.map((name) => h('option', { value: name })));
-    }
-  } catch (error) { /* the box still works as free text */ }
-}
-
 function hintsView() {
   const { feed } = S.state;
   const session = feed.slots.find((slot) => slot.name === S.slot && slot.state === 'connected');
   const points = session && session.hint_points !== null
     ? `${session.hint_points} points` + (session.hint_cost !== null ? `, a hint costs ${session.hint_cost}` : '') : '';
   const hints = allHints().filter((hint) => S.showFound || !hint.found);
-  if (feed.state === 'connected') loadItemNames(S.slot);
   const sort = (key) => { S.hintSort = [key, S.hintSort[0] === key ? !S.hintSort[1] : key === 'status']; renderPage(); };
 
   return [
@@ -982,11 +1051,13 @@ function hintsView() {
       }) : h('tr', {}, h('td', { class: 'muted', colspan: 6 }, 'No open hints'))))),
     h('form', { class: 'say', onsubmit: async (event) => {
       event.preventDefault();
-      const input = event.target.elements.item;
-      if (input.value.trim() && await attempt(() => api('POST', '/api/hints/request', { slot: S.slot, item: input.value }), 'Hint requested')) input.value = '';
+      const input = event.target.elements.wanted;
+      const text = input.value.trim();
+      const check = isCheck(text);
+      if (text && await attempt(() => api('POST', '/api/hints/request', { slot: S.slot, [check ? 'check' : 'item']: text }), 'Hint requested')) input.value = '';
     } },
-    h('input', { type: 'text', name: 'item', class: 'grow', list: 'item-names', placeholder: `Item to hint as ${S.slot}`, 'aria-label': 'Item to hint', autocomplete: 'off', disabled: !S.slot }),
-    h('datalist', { id: 'item-names' }, (S.itemNames[S.slot] || []).map((name) => h('option', { value: name }))),
+    autofill(h('input', { type: 'text', name: 'wanted', class: 'grow', placeholder: `Item or check to hint as ${S.slot}`, 'aria-label': 'Item or check to hint', disabled: !S.slot }),
+      (text) => ({ start: 0, find: text, from: [...itemChoices(), ...checkChoices()] })),
     h('button', { type: 'submit', disabled: !S.slot }, 'Hint'),
     points ? h('span', { class: 'muted' }, points) : null,
     h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: S.showFound, onchange: (event) => { S.showFound = event.target.checked; event.target.blur(); renderPage(); } }), 'Show found'))];
@@ -1059,17 +1130,18 @@ function hintButton(item) {
     } }, asking ? (told && told.cost ? `Spend ${told.cost}?` : 'Ask?') : 'Hint');
 }
 
+const gone = (item) => item.known && item.max === 0 && !item.got && !item.hints.length;      // the player's yaml leaves it out
 const KEY_SHARE = 2;                   // an item with this percentage of the checks behind it is a big one
 
 function itemCell(item, hinted) {
   // How many there are is only said where every world has the same number.
   const count = item.known && item.min === item.max && item.max > 0 ? (item.max > 1 ? `${item.got}/${item.max}` : '') : item.got ? `have ${item.got}` : '';
-  const all = item.got + item.hints.length >= Math.max(1, item.max);
+  const all = item.known && item.got + item.hints.length >= Math.max(1, item.max);
   const weight = [item.share ? `About ${item.share}% of the checks need it` : '', item.goal ? 'The goal usually needs it' : ''].filter(Boolean).join('. ');
   return h('div', { class: 'cell', title: weight || null },
     h('div', { class: 'grow' }, thing(item.name, item.flags), count ? h('span', { class: 'count' }, count) : null,
       (hinted ? item.hints : []).map((hint) => h('div', { class: 'where' }, place(hint.location), ' in ', person(hint.finding_name), '\u2019s world', hint.entrance ? [' at ', h('span', { class: 'p-entrance' }, hint.entrance)] : null))),
-    all || hinted ? null : hintButton(item));
+    all || hinted || gone(item) ? null : hintButton(item));
 }
 
 function fillItems(top) {
@@ -1078,11 +1150,11 @@ function fillItems(top) {
   const list = S.items && S.items.slot === S.slot ? S.items : null;
   if (!list) { fill(box, h('p', { class: 'muted' }, 'Loading\u2026')); return; }
   const find = S.itemFind.trim().toLowerCase();
-  const wanted = list.items.filter((item) => (find ? item.name.toLowerCase().includes(find) : item.flags & 1 || (S.itemsAll && item.flags & 2) || item.hints.length));
+  const wanted = list.items.filter((item) => (!find && gone(item) ? false : find ? item.name.toLowerCase().includes(find) : item.flags & 1 || (S.itemsAll && item.flags & 2) || item.hints.length));
   const met = (item) => item.got > 0 || item.hints.length > 0;
   const missing = wanted.filter((item) => item.hints.length || (item.min > item.got && item.min > 0));
   const have = wanted.filter((item) => item.got > 0 && !missing.includes(item));
-  const maybe = wanted.filter((item) => !met(item) && !missing.includes(item));
+  const maybe = wanted.filter((item) => !met(item) && !missing.includes(item) && !gone(item));
   const hinted = missing.filter((item) => item.hints.length);
   const open = missing.filter((item) => !item.hints.length).concat(hinted.filter((item) => item.max - item.got > item.hints.length));
   const key = (item) => item.goal || item.share >= KEY_SHARE;
@@ -1097,9 +1169,10 @@ function fillItems(top) {
     group('hinted', 'Hinted, go and get', hinted, true),
     group('key', 'Missing, most important', open.filter(key), true),
     group('missing', ranked ? 'Missing, less important' : 'Missing', open.filter((item) => !key(item)), !ranked),
-    group('maybekey', 'Important if your yaml has them', maybe.filter(key), true),
-    group('maybe', 'Others that depend on your yaml', maybe.filter((item) => !key(item)), false),
+    group('maybekey', 'Important, but may not be in your world', maybe.filter(key), true),
+    group('maybe', 'Others that may not be in your world', maybe.filter((item) => !key(item)), false),
     group('have', 'Have', have, false),
+    find ? group('gone', 'Not in your world', wanted.filter(gone), true) : null,
     find && !wanted.length ? h('p', { class: 'muted' }, list.items.length ? 'No item with that name' : 'Connect to see the items of this game') : null);
   box.scrollTop = scrollTop;
 }

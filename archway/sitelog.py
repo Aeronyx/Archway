@@ -21,10 +21,11 @@ import logging
 import re
 import time
 import urllib.error
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from . import room as roomlib
 from .apclient import DataPackage
+from .items import settings
 from .history import History
 
 log = logging.getLogger("archway")
@@ -37,9 +38,9 @@ def _site(urls: roomlib.RoomUrls) -> str:
     return urls.page[:-len(f"/room/{urls.room_id}")]
 
 
-async def _json(url: str) -> dict:
+async def _json(url: str, kind: type = dict) -> Any:
     data = json.loads(await asyncio.to_thread(roomlib._http_get, url, 20.0))
-    if not isinstance(data, dict):
+    if not isinstance(data, kind):
         raise ValueError("not what was expected")
     return data
 
@@ -47,19 +48,22 @@ async def _json(url: str) -> dict:
 class SiteLog:
     """One multiworld's log. Kept on disk next to its history."""
 
-    def __init__(self, history: History, datapackage: DataPackage) -> None:
+    def __init__(self, history: History, datapackage: DataPackage, wanted: Callable[[str], set] = lambda _game: set()) -> None:
+        self.wanted = wanted                          # which settings of a game are worth keeping
         self.datapackage = datapackage
         self.history = history
         self.tracker = ""
         self.players: list[list[str]] = []            # [name, game] in slot order
         self.checksums: dict[str, str] = {}
+        self._settings_read = False
+        self.told: dict[str, dict] = {}               # slot number -> its settings
         self.items: dict[str, list] = {}              # receiving slot -> [item, location, finder, flags] in order
         self.looks: list[list] = []                   # [time of the look before, time, {receiving slot: how many}]
         self.checked = 0.0                            # when the site last answered
         self.answered = False                         # since Archway started
         self.raw_hints: dict[int, list] = {}          # slot -> [receiver, finder, location, item, found, entrance, flags, status]
         for key, value in history.read_log().items():
-            if type(value) is type(getattr(self, key, None)) and key in ("tracker", "players", "checksums", "items", "looks", "checked"):
+            if type(value) is type(getattr(self, key, None)) and key in ("tracker", "players", "checksums", "told", "items", "looks", "checked"):
                 setattr(self, key, value)
         self.since = self.checked                     # what is seen from now on is new to the player
 
@@ -78,11 +82,25 @@ class SiteLog:
                 checksum = self.checksums.get(game, "")
                 if re.fullmatch(r"[0-9A-Za-z\-]{1,64}", checksum) and not self.datapackage.has(game, checksum):
                     self.datapackage.store(game, await _json(f"{_site(urls)}/api/datapackage/{checksum}"))
+            if not self._settings_read:
+                self._settings_read = True            # once is enough: they never change
+                await self._read_settings(urls)
             self._take(await _json(f"{_site(urls)}/api/tracker/{self.tracker}"))
         except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             log.info("the site's tracker did not help: %s", exc)
             return False
         return True
+
+    async def _read_settings(self, urls: roomlib.RoomUrls) -> None:
+        """The yaml settings of every slot, as its game's client gets them. They never change. A site without them is fine."""
+        try:
+            for entry in await _json(f"{_site(urls)}/api/slot_data_tracker/{self.tracker}", list):
+                number = int(entry["player"])
+                wanted = self.wanted(self._player(number)[1])
+                told = settings(entry["slot_data"])
+                self.told[str(number)] = {name: told[name] for name in wanted if name in told}
+        except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            log.info("the site did not tell the slots' settings: %s", exc)
 
     def _take(self, data: dict) -> None:
         items = {str(int(entry["player"])): [[int(n) for n in item[:4]] for item in entry["items"]]
@@ -96,7 +114,7 @@ class SiteLog:
             del self.looks[1:max(1, len(self.looks) - KEPT_LOOKS)]
         self.items, self.checked, self.answered = items, now, True
         self.history.write_log({"tracker": self.tracker, "players": self.players, "checksums": self.checksums,
-                                "items": self.items, "looks": self.looks, "checked": self.checked})
+                                "told": self.told, "items": self.items, "looks": self.looks, "checked": self.checked})
 
     # ------------------------------------------------------------------ what the page sees
     def number(self, slot_name: str) -> int:

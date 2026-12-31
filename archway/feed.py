@@ -131,7 +131,7 @@ class FeedService:
         failures = 0
         while self.wanted:
             session = ApSession(self.address, name, self.password, datapackage=self.datapackage, on_event=self._on_event,
-                                client_uuid=self.client_uuid, seed=self.history.name if self.history else "")
+                                client_uuid=self.client_uuid, want_settings=True, seed=self.history.name if self.history else "")
             self.sessions[name] = session
             await session.run()
             if not self.wanted or session.state == "refused":
@@ -280,6 +280,17 @@ class FeedService:
         if not session or not session.slot:
             return []
         return [(session.item_name(int(item.get("item", 0)), session.slot), int(item.get("flags", 0))) for item in session.items]
+
+    def told(self, slot_name: str) -> dict:
+        session = self.sessions.get(slot_name)
+        return (session.slot_data or {}) if session else {}
+
+    def open_checks(self, slot_name: str) -> Optional[list[str]]:
+        """The checks a slot has still to do, if it has a session."""
+        session = self.sessions.get(slot_name)
+        if not session or not session.slot:
+            return None
+        return sorted((session.location_name(number, session.slot) for number in session.missing_ids), key=str.lower)
 
     # ------------------------------------------------------------------ what the page sees
     def view(self) -> dict:
