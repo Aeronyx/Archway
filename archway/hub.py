@@ -26,6 +26,7 @@ from .feed import FeedError, FeedService
 from .helper import Helper
 from .history import History
 from .host import Host
+from .installs import Installs
 from .httpd import EventStream, HttpError, HttpServer, Request, Response, json_response
 from .items import ItemBook, listing, settings
 from .launch import LaunchError, Launcher, expand, set_patch_server
@@ -100,6 +101,9 @@ class Hub:
         self.art = art.Art(os.path.join(os.path.dirname(config.path), "archway-art"))
         self._art: dict[str, dict] = {}               # game id -> where its pictures are, see art.py
         self._art_asked: set = set()                  # (profile, kind) looked for on the web since Archway started
+        self.installs = Installs(os.path.join(os.path.dirname(config.path), "archway-programs"))
+        self._installing = asyncio.Lock()
+        profiles.trackers = self.installs.trackers()
         self.library = Library(os.path.join(os.path.dirname(config.path), "archway-games"), profiles)
         self._own_profiles()
         self._open_history()
@@ -406,7 +410,7 @@ class Hub:
                     chosen[name] = str(value).strip().strip('"')
                     self.config.data["library"][profile["id"]] = chosen
             self._save()
-        checker = setup.Checker(self.launcher, {"id": "", "settings": chosen}, profile, list(self.config.data["ticked"].get(profile["id"], [])))
+        checker = setup.Checker(self.launcher, {"id": "", "settings": chosen}, profile, list(self.config.data["ticked"].get(profile["id"], [])), self.installs)
         view["items"] = [row for row in await asyncio.to_thread(checker.run) if not row["room"]]
         return view
 
@@ -420,6 +424,50 @@ class Hub:
             raise HttpError(409, str(exc), exc.code) from exc
         except OSError as exc:
             raise HttpError(500, f"Could not write the file: {exc}") from exc
+
+    async def install(self, body: dict) -> dict:
+        """Install one item of a setup list, or take it out again. game is one of a room, key one of the Games page."""
+        game = next((each for each in self.config.games if each["id"] == body.get("game")), None)
+        name = game["profile"] if game else (await self.library_do(self.library.find, str(body.get("key", ""))))[1]
+        profile = self.profiles.get(name) if game else name
+        item = next((each for each in (profile or {}).get("setup", []) if each["id"] == body.get("item")), None)
+        if not profile or not item:
+            raise HttpError(404, "That is not in the setup list.", "gone")
+        profile = copy.deepcopy(profile)
+        if not game:
+            chosen = self.config.data["library"].get(profile["id"])
+            same = next((each for room in reversed(self.config.rooms) for each in room["games"] if each["profile"] == profile["id"]), None)
+            game = {"id": "", "settings": chosen if isinstance(chosen, dict) else dict(same["settings"]) if same else {}}
+        if body.get("open"):
+            record = self.installs.record(profile["id"], item["id"])
+            if record and record.get("folder"):
+                await asyncio.to_thread(system.open_folder, record["folder"])
+            return {"opened": True}
+        async with self._installing:
+            if body.get("remove"):
+                left = await self.library_do(self.installs.remove, profile["id"], item["id"])
+                if item["id"] == "poptracker" and not os.path.isfile(self.config.data["tools"]["poptracker"]):
+                    self.config.data["tools"]["poptracker"] = ""
+                    self._save()
+                done: Any = {"removed": True, "left": left}
+            else:
+                checker = setup.Checker(self.launcher, copy.deepcopy(game), profile, [], self.installs)
+                row = next(each for each in await asyncio.to_thread(checker.run) if each["id"] == item["id"])
+                if row["found"]:
+                    raise HttpError(409, f"{item['label']} is there already.", "exists")
+                if row["done"] and not row["installed"] and not body.get("again"):
+                    raise HttpError(409, "You ticked that you have this. Take the tick away to install it.", "exists")
+                done = await self.library_do(self.installs.install, profile, item, checker.game_folder(), checker.poptracker(), str(body.get("file") or ""))
+                if "choices" in done:
+                    return done
+                if done["kind"] == "poptracker":
+                    self.config.data["tools"]["poptracker"] = done["exes"][0]
+                    self._save()
+                done = {"installed": True, "version": done["version"], "unfinished": done["kind"] == "program"}
+        self.profiles.trackers = self.installs.trackers()
+        self._publish_games()
+        self._spawn(self.refresh_setup())
+        return done
 
     async def library_take(self, work: Any, *args: Any) -> dict:
         """Get a game into the library: its setup, and its options for the yaml maker."""
@@ -600,7 +648,7 @@ class Hub:
         if not profile or not profile.get("setup"):
             return []
         checker = setup.Checker(self.launcher, copy.deepcopy(game), profile,
-                                list(self.config.data["ticked"].get(profile["id"], [])))
+                                list(self.config.data["ticked"].get(profile["id"], [])), self.installs)
         rows = await asyncio.to_thread(lambda: checker.run())
         self._setup[game["id"]] = setup.count(rows)
         return rows
@@ -1476,6 +1524,9 @@ class Hub:
             self._spawn(self.refresh_setup())
             return json_response({"path": path})
 
+        async def install(request: Request) -> Response:
+            return json_response(await self.install(request.json()))
+
         async def library_remove(request: Request) -> Response:
             await self.library_do(self.library.remove, str(request.json().get("key", "")))
             if self._own_profiles():
@@ -1669,6 +1720,7 @@ class Hub:
         server.add("POST", "/api/library/newer", library_newer)
         server.add("POST", "/api/library/install", library_install)
         server.add("POST", "/api/library/remove", library_remove)
+        server.add("POST", "/api/install", install)
         server.add("GET", "/api/yaml", yaml_list)
         server.add("GET", r"/api/yaml/options/([a-z0-9_]+)", yaml_options)
         server.add("POST", "/api/yaml/world", yaml_world)

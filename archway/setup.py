@@ -7,6 +7,7 @@ The items are data, in data/setup/<profile id>.json (or under "setup" in a playe
     link          where to get it; link_text names the button
     links         more places, as [name, link]
     action        "world": Archway can put the game's world file in Archipelago itself
+    install       more on how Archway installs what link leads to (installs.py); false if it should not
     optional      not counted towards "ready"
     use           {"setting": path}: offer this path for a setting when the file exists
     check         how Archway can tell (without one, only the player can):
@@ -96,7 +97,8 @@ def _pack_uids(folder: str) -> Iterator[str]:
 class Checker:
     """Looks one game's items up. Reads the disk, so call it outside the event loop."""
 
-    def __init__(self, launcher: Launcher, game: dict, profile: dict, ticked: list) -> None:
+    def __init__(self, launcher: Launcher, game: dict, profile: dict, ticked: list, installs: Any = None) -> None:
+        self.installs = installs
         self.launcher, self.game, self.profile, self.ticked = launcher, game, profile, ticked
         self.items = profile.get("setup") or []
         self.settings = game.get("settings", {})
@@ -114,7 +116,18 @@ class Checker:
         found = [steam_game(item["check"]["steam"], self.libraries) for item in self.items
                  if "steam" in (item.get("check") or {})]
         chosen = str(self.settings.get("game_exe") or "")
+        if self.installs and chosen and self.installs.within(chosen):
+            chosen = ""                                        # a client Archway keeps elsewhere, not the game
         return [folder for folder in [os.path.dirname(chosen), *found] if folder]
+
+    def game_folder(self) -> str:
+        """Where a mod is to be installed."""
+        found = [mods.game_folder(self.profile["mods"], self.settings, self.libraries)] if "mods" in self.profile else self._game_folders()
+        return next((folder for folder in found if folder and os.path.isdir(folder)), "")
+
+    def poptracker(self) -> str:
+        exe = self._tool("poptracker")
+        return exe if os.path.isfile(exe) else ""
 
     def _patterns(self, pattern: str) -> Iterator[str]:
         """The pattern with its names filled in; none if a value it needs is not set yet."""
@@ -199,6 +212,10 @@ class Checker:
         for item in self.items:
             check = item.get("check") or {}
             found, detail = self._check(check) if check else (False, "")
+            more = self.installs.rows(self.profile, item, found, self.settings) if self.installs else {"install": False, "installed": False, "folder": "", "program": "", "unfinished": False}
+            if more["installed"] and not found and not check:
+                found = not more["unfinished"]
+                detail = "" if found else "Downloaded and unzipped. The guide says what to do with it; then tick this"
             can_tick = not any(kind in check for kind in SURE) and not any("{mods}" in p for p in check.get("files", []))
             row: dict[str, Any] = {
                 "id": item["id"], "label": item["label"], "note": item.get("note", ""), "optional": bool(item.get("optional")),
@@ -208,6 +225,9 @@ class Checker:
                 "links": item.get("links", []), "action": item.get("action", ""),
                 "room": check.get("setting") == "patch" or any("{patch" in pattern for pattern in check.get("files", [])),      # only a room has it
             }
+            row.update(more)
+            if more["install"] and item["id"] in ("poptracker", "pack"):
+                row["note"] = ""                               # how to do it by hand
             row["done"] = row["found"] or row["ticked"]
             if check.get("setting") in self.profile.get("settings", {}):
                 row["setting"] = check["setting"]

@@ -310,6 +310,17 @@ To the player a room is a multiworld. The side has two levels: the list of multi
 
 Everything is fetched only when the player presses a button, apart from a look for newer releases when a game's page is opened, at most every six hours. A download is checked against the digest GitHub gives. Archway puts a world file in `custom_worlds` only when asked; one that is there already is replaced only after a yes, since a running multiworld may need it, and is kept in `archway-games/replaced/`.
 
+## Installing
+
+`installs.py` gets what a setup item links to, when the player presses Install: PopTracker, its packs, mod loaders, mods and a game's own client. Sources are GitHub releases, a GitHub repository (packs without a release) and Thunderstore. It looks inside the download to decide where it belongs; its first lines list the layouts it knows. What it does not recognise it refuses, and changes nothing.
+
+- Nothing that was downloaded is run. An installer or a separate client is unzipped into `archway-programs/`, and its item is done only when Play starts it or the player ticks it.
+- Every file is noted in `archway-programs/installed.json` with its hash, and a file that was there before is kept. Take out removes them, puts the old ones back, and leaves what changed since.
+- An item that is there already has no Install button, so mods somebody installed otherwise are never touched.
+- For a game whose profile Archway made, an installed pack becomes its tracker, so Play opens it.
+
+A profile's setup item can say more under `"install"`, or `false` where the player's own way is better.
+
 ## Host page
 
 `host.py` keeps the yamls of the run being prepared in `archway-host/yamls` and gets them read by the hidden Archipelago (`helper.py`), with the generator's own functions, so what passes here passes there. Problems across yamls, such as two slots of one name, are found by Archway itself.

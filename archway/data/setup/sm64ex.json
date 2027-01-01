@@ -12,7 +12,8 @@
     },
     "note": "Build it once with the guide, then choose sm64.us.f3dex2e.exe.",
     "link": "https://github.com/Aeronyx/Archway/blob/main/docs/GAMES.md",
-    "link_text": "Guide"
+    "link_text": "Guide",
+    "install": false
   },
   {
     "id": "runtime",

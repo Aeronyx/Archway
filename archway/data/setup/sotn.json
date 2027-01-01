@@ -40,7 +40,8 @@
       "host": "bizhawkclient_options.emuhawk_path"
     },
     "note": "Unzip it. Archipelago asks for EmuHawk.exe the first time you play.",
-    "link": "https://github.com/TASEmulators/BizHawk/releases/tag/2.9.1"
+    "link": "https://github.com/TASEmulators/BizHawk/releases/tag/2.9.1",
+    "install": false
   },
   {
     "id": "bios",

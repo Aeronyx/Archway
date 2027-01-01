@@ -595,9 +595,57 @@ function setupList(game, closable) {
     },
     fetch: S.state.room.url ? async () => { await attempt(() => api('POST', `/api/games/${game.id}/fetch`), 'File downloaded'); loadSetup(game); } : null,
     world: async () => { if (await installWorld({ profile: game.profile })) loadSetup(game); },
+    which: { game: game.id },
+    again: () => loadSetup(game),
+    redraw: renderPage,
+    program: async (path) => { await attempt(() => api('POST', `/api/games/${game.id}/options`, { settings: { game_exe: path } }), 'Play starts it now'); loadSetup(game); },
     tick: (item, on) => loadSetup(game, { tick: item.id, on }),
     close: closable ? () => { S.setupOpen = ''; renderPage(); } : null,
   });
+}
+
+// Downloads and installs by Archway. I.busy is the item being installed, I.choices the files to pick from.
+const I = { busy: '', all: false, choices: null };
+const installKey = (does, item) => `${does.which.game || does.which.key}/${item.id}`;
+
+async function install(does, item, more) {
+  I.busy = installKey(does, item);
+  I.choices = null;
+  does.redraw();
+  let done = null;
+  try {
+    done = await api('POST', '/api/install', { ...does.which, item: item.id, ...more });
+    if (done.choices) { I.choices = { key: I.busy, files: done.choices, text: done.text }; done = null; }
+    else if (!I.all) say(done.unfinished ? `${item.label}: downloaded and unzipped. The guide says what to do with it.` : `${item.label} is installed`);
+  } catch (error) {
+    say(`${item.label}: ${error.message}`, true);
+  }
+  I.busy = '';
+  does.again();
+  return done;
+}
+
+// One after the other, in the order of the list: the game's loader comes before its mods.
+async function installAll(does, items) {
+  I.all = true;
+  let count = 0;
+  let open = false;
+  for (const item of items) {
+    const done = await install(does, item);
+    if (done) count += 1;
+    open = open || !!(done && done.unfinished);
+    if (I.choices) break;
+  }
+  I.all = false;
+  if (count) say(count === items.length ? (open ? 'Everything is downloaded. What is left for you is in the list.' : 'Everything is installed') : `${count} of ${items.length} installed. The rest needs you.`);
+  does.again();
+}
+
+async function takeOut(does, item) {
+  if (!window.confirm(`Take out ${item.label}? Archway removes the files it installed and puts back what was there before.`)) return;
+  const done = await attempt(() => api('POST', '/api/install', { ...does.which, item: item.id, remove: true }));
+  if (done) say(done.left ? `Taken out, except ${done.left} file${done.left === 1 ? '' : 's'} that changed since` : 'Taken out');
+  does.again();
 }
 
 // What a game needs, each with what to do about it. does says what the buttons do: set, fetch, world, tick, close.
@@ -609,13 +657,20 @@ function checklist(items, does) {
       if (picked && picked.path) does.set(item, picked.path);
     };
     const why = [item.detail, item.note].filter(Boolean).join('. ');
+    const busy = I.busy === installKey(does, item);
+    const choices = I.choices && I.choices.key === installKey(does, item) ? I.choices : null;
     const other = item.detail.includes('Archway has');           // a world file of another version
     return h('li', { class: item.done ? 'done' : '' },
       h('span', { class: 'mark', 'aria-label': item.done ? 'Done' : 'Missing' }, item.done ? '\u2713' : ''),
       h('div', { class: 'grow' }, item.label, why && !item.done ? h('div', { class: 'muted small' }, why) : other ? h('div', { class: 'muted small' }, item.detail) : null,
+        choices ? h('div', { class: 'row wrap' }, h('span', { class: 'small' }, choices.text), choices.files.map((each) => h('button', { type: 'button', onclick: () => install(does, item, { file: each.file }) }, each.file))) : null,
+        item.installed ? h('div', { class: 'small also' }, h('button', { type: 'button', class: 'link', disabled: !!I.busy, onclick: () => takeOut(does, item) }, 'Take out'),
+          item.folder ? h('button', { type: 'button', class: 'link', onclick: () => attempt(() => api('POST', '/api/install', { ...does.which, item: item.id, open: true })) }, 'Open folder') : null) : null,
         !item.done && item.links.length ? h('div', { class: 'small also' }, item.links.map(([name, link]) => h('a', { href: link, target: '_blank', rel: 'noreferrer' }, name))) : null),
+      item.program ? h('button', { type: 'button', title: item.program, onclick: () => does.program(item.program) }, 'Let Play start it') : null,
       item.done ? null : [
-        item.link ? h('a', { class: 'button', href: item.link, target: '_blank', rel: 'noreferrer' }, item.link_text) : null,
+        item.install ? h('button', { type: 'button', class: 'primary', disabled: !!I.busy || I.all, onclick: () => install(does, item) }, busy ? 'Installing\u2026' : 'Install') : null,
+        item.link ? h('a', { class: 'button', href: item.link, target: '_blank', rel: 'noreferrer' }, item.install || item.installed ? 'Page' : item.link_text) : null,
         item.setting === 'patch' && does.fetch ? h('button', { type: 'button', onclick: does.fetch }, 'Get file') : null,
         item.use ? h('button', { type: 'button', title: item.use, onclick: () => does.set(item, item.use) }, 'Use the one found') : null,
         (item.setting || item.tool) && !item.use && S.state.app.can_browse ? h('button', { type: 'button', onclick: choose }, 'Choose') : null],
@@ -626,8 +681,10 @@ function checklist(items, does) {
   const needed = items.filter((item) => !item.optional);
   const optional = items.filter((item) => item.optional);
   const ready = needed.filter((item) => item.done).length;
+  const waiting = [...needed, ...optional].filter((item) => item.install && !item.done);
   return h('section', { class: 'setup' },
     h('h2', {}, 'Setup ', h('span', { class: ready === needed.length ? 'good' : 'muted' }, ready === needed.length ? 'Ready' : `${ready} of ${needed.length} ready`),
+      waiting.length > 1 ? h('button', { type: 'button', disabled: !!I.busy || I.all, onclick: () => installAll(does, waiting) }, I.all ? 'Installing\u2026' : `Install all ${waiting.length}`) : null,
       does.close ? h('button', { type: 'button', onclick: does.close }, 'Close') : null),
     h('ul', { class: 'checklist' }, needed.map(row)),
     optional.length ? [h('h2', {}, 'Optional'), h('ul', { class: 'checklist' }, optional.map(row))] : null);
@@ -1725,6 +1782,10 @@ function renderLibraryGame(page) {
         if (await attempt(() => api('POST', '/api/settings', { tools: { [item.tool]: path } }))) showGame(view.key);
       },
       world: async () => { if (await installWorld({ key: view.key })) showGame(view.key); },
+      which: { key: view.key },
+      again: () => showGame(view.key),
+      redraw: renderLibrary,
+      program: (path) => showGame(view.key, { settings: { game_exe: path } }),
       tick: (item, on) => showGame(view.key, { tick: item.id, on }),
     }) : null,
     world && !view.yaml ? h('p', { class: 'muted small' }, 'Archway cannot read this game\u2019s yaml options. Make its yaml with the Options Creator in the Archipelago Launcher.') : null,

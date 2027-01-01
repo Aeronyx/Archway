@@ -19,7 +19,11 @@
       ]
     },
     "link": "https://wiki.c2dl.info/CCLoader",
-    "link_text": "Guide"
+    "link_text": "Guide",
+    "install": {
+      "link": "https://github.com/CCDirectLink/CCLoader",
+      "source": true
+    }
   },
   {
     "id": "mod",
@@ -32,7 +36,8 @@
       ]
     },
     "link": "https://github.com/CodeTriangle/CCMultiworldRandomizer/wiki/Setup",
-    "link_text": "Guide"
+    "link_text": "Guide",
+    "install": false
   },
   {
     "id": "start",

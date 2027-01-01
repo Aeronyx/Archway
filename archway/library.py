@@ -113,6 +113,9 @@ def _item(number: int, need: dict, files: list[dict], optional: bool) -> Optiona
             item["note"] = item["note"].replace(" Archipelago asks for the file the first time.", "").replace("Archipelago asks for the file the first time.", "")
     elif emulator:
         item["check"] = {"host": "bizhawkclient_options.emuhawk_path"}
+    loader = next((each for _t, each in others if re.match(r"https://github\.com/(BepInEx/BepInEx|LavaGang/MelonLoader)\b", each, re.I)), "")
+    if loader and "check" not in item:
+        item["check"] = {"files": ["{game}/BepInEx/core/BepInEx*.dll"] if "BepInEx" in loader else ["{game}/MelonLoader/net*/MelonLoader.dll"]}
     if others:
         order = sorted(others, key=lambda each: not guide._is_download(each[1]))
         item["link"] = order[0][1]

@@ -18,7 +18,11 @@
         "{game}/StardewModdingAPI.exe"
       ]
     },
-    "link": "https://smapi.io/"
+    "link": "https://smapi.io/",
+    "install": {
+      "kind": "smapi",
+      "link": "https://github.com/Pathoschild/SMAPI/releases/latest"
+    }
   },
   {
     "id": "mod",
@@ -31,7 +35,10 @@
       ],
       "version": "7."
     },
-    "link": "https://github.com/agilbert1412/StardewArchipelago/releases/tag/7.4.28"
+    "link": "https://github.com/agilbert1412/StardewArchipelago/releases/tag/7.4.28",
+    "install": {
+      "to": "Mods"
+    }
   },
   {
     "id": "start",

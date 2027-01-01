@@ -26,7 +26,8 @@
     },
     "note": "Follow the guide, then choose OpenKh.Tools.ModsManager.exe.",
     "link": "https://tommadness.github.io/KH2Randomizer/setup/Panacea-ModLoader/",
-    "link_text": "Guide"
+    "link_text": "Guide",
+    "install": false
   },
   {
     "id": "loader",

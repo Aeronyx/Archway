@@ -237,6 +237,7 @@ a.button:hover { background: var(--raised); }
 .option.wide { flex-direction: column; gap: 8px; align-items: stretch; }
 .option > input[type=text] { width: 260px; }
 .option select { max-width: 260px; }
+.setup h2 button { margin-left: 8px; }
 .rules { max-width: 720px; }
 .rule { padding: 5px 0; }
 .rule select { width: 290px; flex: none; }

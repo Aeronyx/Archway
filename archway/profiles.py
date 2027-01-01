@@ -94,6 +94,7 @@ def _check(profile: dict, origin: str) -> dict:
 class Profiles:
     def __init__(self) -> None:
         self.all: dict[str, dict] = {}
+        self.trackers: dict[str, dict] = {}                 # for made profiles: packs Archway installed (installs.py)
         self.problems: list[str] = []
 
     def load_builtin(self) -> "Profiles":
@@ -139,7 +140,13 @@ class Profiles:
         return self.all[profile["id"]]
 
     def get(self, profile_id: str) -> Optional[dict]:
-        return self.all.get(profile_id)
+        profile = self.all.get(profile_id)
+        if profile and profile.get("made"):                     # its tracker is the pack Archway installed, if it did
+            if profile_id in self.trackers:
+                profile["tracker"] = self.trackers[profile_id]
+            else:
+                profile.pop("tracker", None)
+        return profile
 
     def match(self, ap_game: str) -> Optional[str]:
         """The profile written for this Archipelago game, if there is one."""
