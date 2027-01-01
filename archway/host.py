@@ -6,6 +6,9 @@ own generator makes the multiworld. A generator places items at random and may p
 seed often works, so that is tried again. A mistake in a yaml fails every time, so that is not. If it keeps failing, each
 slot is generated alone, which tells whose game it is.
 
+The rules of the room (hint cost, release, collect) are chosen on the page and put in the finished file; those not chosen
+are the ones in Archipelago's host.yaml, which is only read.
+
 Nothing is uploaded: the player does that on the website, which this only opens.
 """
 from __future__ import annotations
@@ -22,7 +25,7 @@ import time
 import zipfile
 from typing import Any, Callable, Optional
 
-from . import patches, system, yamltext
+from . import multidata, patches, system, yamltext
 from .helper import Helper, HelperProblem
 from .setup import host_value
 from .steam import read_text
@@ -34,6 +37,9 @@ MINUTES = 30                     # for one try; big ones take a while
 SIDE_BY_SIDE = 3                 # slots generated alone at the same time
 IDLE_SECONDS = 120               # the hidden Archipelago is kept this long after a check
 LARGEST = 1024 * 1024
+MODES = ("disabled", "enabled", "auto", "auto-enabled", "goal")
+RULES = {"hint_cost": range(0, 106), "release_mode": MODES, "collect_mode": MODES, "remaining_mode": ("disabled", "enabled", "goal")}       # a hint cost above 100%: none can be bought
+USUAL = {"hint_cost": 10, "release_mode": "auto", "collect_mode": "auto", "remaining_mode": "goal"}                                       # Archipelago's, without a host.yaml
 STAGES = (("Creating MultiWorld", "Creating the worlds"), ("Creating Items", "Creating the items"), ("Calculating Access Rules", "Working out the logic"), ("Running Item Plando", "Placing items"),
           ("Filling the multiworld", "Placing items"), ("Beginning output", "Writing the files"), ("Generating output", "Writing the files"), ("Creating final archive", "Writing the files"))
 
@@ -70,7 +76,13 @@ class Host:
         self._task: Optional[asyncio.Task] = None
         self._check_task: Optional[asyncio.Task] = None
         self._idle: Optional[asyncio.TimerHandle] = None
-        self._processes: set = set()
+        self._writing = asyncio.Lock()
+        self.chosen: dict[str, Any] = {}                   # the room's rules set on the page
+        try:
+            with open(os.path.join(folder, "rules.json"), encoding="utf-8") as handle:
+                self.chosen = {name: value for name, value in json.load(handle).items() if self._allowed(name, value)}
+        except (OSError, ValueError, AttributeError):
+            pass
         try:
             with open(os.path.join(folder, "last.json"), encoding="utf-8") as handle:
                 last = json.load(handle)
@@ -82,6 +94,51 @@ class Host:
     @property
     def yamls(self) -> str:
         return os.path.join(self.folder, "yamls")
+
+    # ------------------------------------------------------------------ the rules of the room
+    @staticmethod
+    def _allowed(name: str, value: Any) -> bool:
+        return name in RULES and type(value) is type(USUAL[name]) and value in RULES[name]
+
+    def rules(self) -> dict[str, Any]:
+        """Those chosen here, else those of Archipelago's own settings."""
+        text = read_text(os.path.join(os.path.dirname(self.launcher()), "host.yaml")) if self.launcher() else ""
+        found = dict(USUAL)
+        for name in RULES:
+            value: Any = host_value(text, f"server_options.{name}") if text else ""
+            value = int(value) if name == "hint_cost" and re.fullmatch(r"\d{1,6}", value) else value.lower().replace("_", "-")
+            if name == "hint_cost" and isinstance(value, int):
+                value = min(value, 105)
+            if self._allowed(name, value):
+                found[name] = value
+        return {**found, **self.chosen}
+
+    async def set_rules(self, chosen: Optional[dict], finished: bool) -> None:
+        """Choose rules, or with None go back to Archipelago's. finished: also change the multiworld that is ready."""
+        if self.job["state"] == "running":
+            raise ValueError("Wait until the multiworld is made, or stop it.")
+        for name, value in (chosen or {}).items():
+            if not self._allowed(name, value):
+                raise ValueError(f"{name} cannot be {value}.")
+        self.chosen = {} if chosen is None else {**self.chosen, **chosen}
+        os.makedirs(self.folder, exist_ok=True)
+        with open(os.path.join(self.folder, "rules.json"), "w", encoding="utf-8") as handle:
+            json.dump(self.chosen, handle)
+        async with self._writing:                          # two quick changes: one after the other, each with the newest rules
+            job, rules = self.job, self.rules()
+            if finished and job["state"] == "done" and job.get("rules") != rules:
+                try:
+                    await asyncio.to_thread(multidata.set_rules, job["path"], rules)
+                except Exception as exc:
+                    log.warning("the rules could not be put in %s: %r", job["path"], exc)
+                    raise ValueError("The rules are saved, but could not be put in the finished multiworld. Generate it again.") from exc
+                job.update({"rules": rules, "changed": True})
+                self._keep(job)
+        self.changed()
+
+    def _keep(self, job: dict) -> None:
+        with open(os.path.join(self.folder, "last.json"), "w", encoding="utf-8") as handle:
+            json.dump(job, handle)
 
     # ------------------------------------------------------------------ the yamls
     def files(self) -> list[str]:
@@ -156,11 +213,9 @@ class Host:
 
     def view(self) -> dict:
         ready = os.path.isfile(self.launcher())
-        home = os.path.dirname(self.launcher())
-        rules = read_text(os.path.join(home, "host.yaml")) if ready else ""
         job = {name: value for name, value in self.job.items() if name != "tail" or self.job["state"] == "failed"}
         return {"ready": ready, "slots": self.slots(), "files": self.files(), "checking": self.checking, "problem": self.problem, "archipelago": self.archipelago, "job": job,
-                "rules": {name: host_value(rules, f"server_options.{name}") for name in ("hint_cost", "release_mode", "collect_mode", "remaining_mode")} if rules else {}, "rules_file": os.path.join(home, "host.yaml") if rules else ""}
+                "rules": self.rules(), "choices": {name: list(values) for name, values in RULES.items() if name != "hint_cost"}, "own_rules": bool(self.chosen)}
 
     # ------------------------------------------------------------------ asking Archipelago
     def check(self, again: bool = False) -> None:
@@ -252,10 +307,15 @@ class Host:
                     if made and zipfile.is_zipfile(os.path.join(temp, made[0])):
                         os.makedirs(out, exist_ok=True)
                         path = os.path.join(out, made[0])
+                        rules = self.rules()
+                        try:
+                            await asyncio.to_thread(multidata.set_rules, os.path.join(temp, made[0]), rules)
+                        except Exception as exc:            # a good multiworld all the same: the page says what it lacks
+                            log.warning("the rules could not be put in %s: %r", made[0], exc)
+                            rules = None
                         shutil.move(os.path.join(temp, made[0]), path)
-                        self.job = {"state": "done", "path": path, "file": made[0], "seed": made[0][3:-4], "slots": slots, "tries": number, "time": time.time(), "archipelago": self.archipelago, "spoiler": spoiler}
-                        with open(os.path.join(self.folder, "last.json"), "w", encoding="utf-8") as handle:
-                            json.dump(self.job, handle)
+                        self.job = {"state": "done", "path": path, "file": made[0], "seed": made[0][3:-4], "slots": slots, "tries": number, "time": time.time(), "archipelago": self.archipelago, "spoiler": spoiler, "rules": rules}
+                        self._keep(self.job)
                         self.changed()
                         return
                 said, luck, tail = explain(output) if output.strip() else (f"The generator ended without a word (code {code}).", False, "")

@@ -1394,6 +1394,16 @@ class Hub:
             self.host.generate(bool(request.json().get("spoiler", True)))
             return json_response(self.host_view())
 
+        async def host_rules(request: Request) -> Response:
+            chosen = request.json().get("rules")
+            if chosen is not None and not isinstance(chosen, dict):
+                raise HttpError(400, "Those are no rules.", "input")
+            try:                                           # a multiworld that already has its room stays as it is
+                await self.host.set_rules(chosen, finished=not self.host_view()["job"]["room"])
+            except ValueError as exc:
+                raise HttpError(409, str(exc), "rules") from exc
+            return json_response(self.host_view())
+
         async def host_stop(_request: Request) -> Response:
             await self.host.stop()
             return json_response(self.host_view())
@@ -1645,6 +1655,7 @@ class Hub:
         server.add("POST", "/api/host/remove", host_remove)
         server.add("POST", "/api/host/check", host_check)
         server.add("POST", "/api/host/generate", host_generate)
+        server.add("POST", "/api/host/rules", host_rules)
         server.add("POST", "/api/host/stop", host_stop)
         server.add("POST", "/api/host/folder", host_folder)
         server.add("POST", "/api/checks", checks_open)

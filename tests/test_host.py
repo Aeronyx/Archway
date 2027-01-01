@@ -3,14 +3,17 @@ from __future__ import annotations
 
 import asyncio
 import os
+import pickle
 import subprocess
 import sys
 import unittest
 import zipfile
+import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
+from archway import multidata                                             # noqa: E402
 from archway.helper import Helper                                         # noqa: E402
 from archway.host import TRIES, Host, explain                             # noqa: E402
 from archway.httpd import HttpServer                                      # noqa: E402
@@ -46,6 +49,12 @@ class Words(unittest.TestCase):
 
 
 class Hosting(Sandbox, unittest.IsolatedAsyncioTestCase):
+    @staticmethod
+    def multiworld(protocol: int = 4) -> bytes:
+        kind = pickle.dumps({"slot_info": {1: ("Ann", "Alpha")}, "note": "server_options", "server_options": {"port": 38281, "password": None, "hint_cost": 10, "release_mode": "auto", "collect_mode": "auto"},
+                             "again": "auto", "names": ["Ann"] * 3, "big": "x" * 200_000, "locations": {1: {n: (n, 1, 0) for n in range(5000)}}}, protocol=protocol)
+        return b"\x03" + zlib.compress(kind)
+
     def host(self, *answers) -> Host:
         """answers are what the generator does, one after the other; the last one again and again."""
         self.asked: list = []
@@ -61,7 +70,8 @@ class Hosting(Sandbox, unittest.IsolatedAsyncioTestCase):
             if answer == "good":
                 if "--skip_output" not in arguments:
                     with zipfile.ZipFile(os.path.join(arguments[3], "AP_77.zip"), "w") as archive:
-                        archive.writestr("AP_77.archipelago", b"x")
+                        archive.writestr("AP_77.archipelago", self.multiworld())
+                        archive.writestr("AP_77_P1_Ann.patch", b"patch")
                 return 0, "Done.\n"
             return 1, answer
 
@@ -86,6 +96,48 @@ class Hosting(Sandbox, unittest.IsolatedAsyncioTestCase):
         self.assertEqual([name for name in os.listdir(host.folder) if name.startswith(("try-", "one-"))], [])
         again = Host(host.folder, host.helper, lambda: None, launcher=host.launcher)                # and is there the next time
         self.assertEqual(again.job["file"], "AP_77.zip")
+
+    async def test_the_rules_of_the_room(self) -> None:
+        host = self.host("good")
+        self.assertEqual(host.rules(), {"hint_cost": 10, "release_mode": "auto", "collect_mode": "auto", "remaining_mode": "goal"})
+        self.file("ap", "host.yaml", content=b'server_options:\n  hint_cost: 7\n  release_mode: "goal"\n  collect_mode: "odd"\n')
+        self.assertEqual(host.rules(), {"hint_cost": 7, "release_mode": "goal", "collect_mode": "auto", "remaining_mode": "goal"})
+        for wrong in ({"hint_cost": 106}, {"hint_cost": True}, {"hint_cost": "5"}, {"remaining_mode": "auto"}, {"server_password": "x"}):
+            with self.assertRaises(ValueError):
+                await host.set_rules(wrong, True)
+        await host.set_rules({"hint_cost": 15, "collect_mode": "disabled"}, True)
+        host.add("a.yaml", yaml("Ann"))
+        job = await self.made(host)
+        inside = multidata.rules_in(job["path"])
+        self.assertEqual(inside, {"port": 38281, "password": None, **job["rules"]})
+        self.assertEqual((inside["hint_cost"], inside["release_mode"], inside["collect_mode"]), (15, "goal", "disabled"))
+        await asyncio.gather(host.set_rules({"hint_cost": 20}, True), host.set_rules({"release_mode": "enabled"}, True))          # the finished one changes too
+        inside = multidata.rules_in(job["path"])
+        self.assertEqual((inside["hint_cost"], inside["release_mode"], host.job["changed"]), (20, "enabled", True))
+        with zipfile.ZipFile(job["path"]) as archive:
+            self.assertEqual((archive.testzip(), archive.read("AP_77_P1_Ann.patch")), (None, b"patch"))
+        await host.set_rules({"hint_cost": 30}, False)                                              # it has its room: left alone
+        self.assertEqual(multidata.rules_in(job["path"])["hint_cost"], 20)
+        again = Host(host.folder, host.helper, lambda: None, launcher=host.launcher)
+        self.assertEqual((again.rules()["hint_cost"], again.job["rules"]["hint_cost"]), (30, 20))
+        await host.set_rules(None, True)
+        self.assertEqual(multidata.rules_in(job["path"])["hint_cost"], 7)
+
+    def test_rules_in_any_kind_of_file(self) -> None:
+        for protocol in (2, 3, 4, 5):
+            raw = self.multiworld(protocol)
+            data = zlib.decompress(raw[1:])
+            self.assertEqual(pickle.loads(multidata._with_rules(data, {"hint_cost": 0, "new": "é"})), {**pickle.loads(data), "server_options": {**pickle.loads(data)["server_options"], "hint_cost": 0, "new": "é"}})
+        path = self.file("AP_1.zip")[1]
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("AP_1.archipelago", b"\x03" + zlib.compress(pickle.dumps({"x": 1})))
+        with open(path, "rb") as handle:
+            before = handle.read()
+        with self.assertRaises(ValueError):
+            multidata.set_rules(path, {"hint_cost": 5})
+        with open(path, "rb") as handle:
+            self.assertEqual(handle.read(), before)
+        self.assertFalse(os.path.exists(path + ".new"))
 
     async def test_a_mistake_is_not(self) -> None:
         for answer, tries in ((REFUSED, 1), (BROKEN, 3), (UNLUCKY, TRIES)):
@@ -180,6 +232,10 @@ class Hosting(Sandbox, unittest.IsolatedAsyncioTestCase):
         await post(port, "/api/host/remove", {"file": "b.yaml"})
         _status, view = await post(port, "/api/host/remove", {"file": "c.yaml"})
         self.assertEqual([slot["name"] for slot in view["slots"]], ["Ann"])
+        status, view = await post(port, "/api/host/rules", {"rules": {"hint_cost": 25}})
+        self.assertEqual((status, view["rules"]["hint_cost"], view["own_rules"]), (200, 25, True))
+        self.assertEqual((await post(port, "/api/host/rules", {"rules": {"hint_cost": -1}}))[0], 409)
+        self.assertEqual((await post(port, "/api/host/rules", {"rules": None}))[1]["own_rules"], False)
 
 
 if __name__ == "__main__":

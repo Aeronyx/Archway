@@ -237,6 +237,9 @@ a.button:hover { background: var(--raised); }
 .option.wide { flex-direction: column; gap: 8px; align-items: stretch; }
 .option > input[type=text] { width: 260px; }
 .option select { max-width: 260px; }
+.rules { max-width: 720px; }
+.rule { padding: 5px 0; }
+.rule select { width: 290px; flex: none; }
 .option input[type=number], .names input[type=number] { width: 90px; background: transparent; border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; }
 .option summary { cursor: pointer; }
 .option .help { white-space: pre-wrap; padding: 4px 0 0 14px; }

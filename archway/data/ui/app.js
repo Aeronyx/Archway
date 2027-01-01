@@ -1434,7 +1434,15 @@ function fillChecks() {
 // ---------------------------------------------------------------- host
 // Everybody's yamls, what is wrong with them, and the file for the website.
 const H = { view: null, spoiler: true, details: false };
-const HOST_RULES = { hint_cost: 'Hint cost', release_mode: 'Release', collect_mode: 'Collect', remaining_mode: 'Remaining' };
+const HOST_RULES = {
+  hint_cost: ['Hint cost', 'How much of their own checks somebody must do for one hint.'],
+  release_mode: ['Release', 'Sends everybody the items still left in a player\u2019s world.'],
+  collect_mode: ['Collect', 'Brings a player their own items still left in other worlds.'],
+  remaining_mode: ['Remaining', 'The !remaining command: lists the items still left in a player\u2019s own world.'],
+};
+const RULE_WORDS = { auto: 'By itself at the goal', 'auto-enabled': 'By itself at the goal, or any time by hand', goal: 'By hand, after the goal', enabled: 'By hand, any time', disabled: 'Never' };
+const HINT_COSTS = [0, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100, 105];
+const hintWords = (cost) => cost === 0 ? 'Free' : cost > 100 ? 'No hints' : `${cost}% of their checks`;
 
 async function openHost() {
   renderHost();
@@ -1490,7 +1498,25 @@ function hostSlots(view) {
 function groupMessage(job) {
   const games = [...new Map(job.slots.map((slot) => [slot.game, slot])).values()].sort((a, b) => a.game.localeCompare(b.game));
   return [`New multiworld with ${job.slots.length} slots.`, `Room: ${job.room || '(paste the room link here)'}`, '', 'Worlds it was generated with:',
-    ...games.map((slot) => `- ${slot.game}${slot.version && slot.version !== '0.0.0' ? ` ${slot.version}` : ''}`), '', `In Archway: Multiworlds, "Add a multiworld", paste the room link, pick your player.`].join('\n');
+    ...games.map((slot) => `- ${slot.game}${slot.version && slot.version !== '0.0.0' ? ` ${slot.version}` : ''}`), '',
+    ...(job.rules ? [`Hints: ${hintWords(job.rules.hint_cost)}. Release: ${RULE_WORDS[job.rules.release_mode]}. Collect: ${RULE_WORDS[job.rules.collect_mode]}.`, ''] : []), `In Archway: Multiworlds, "Add a multiworld", paste the room link, pick your player.`].join('\n');
+}
+
+function hostRules(view, running) {
+  const pick = (name, values, words) => {
+    const [label, hint] = HOST_RULES[name];
+    const box = h('select', { 'aria-label': label, disabled: running, onchange: (event) => { event.target.blur(); host('rules', { rules: { [name]: name === 'hint_cost' ? Number(event.target.value) : event.target.value } }); } },
+      values.map((value) => h('option', { value: String(value) }, words(value))));
+    box.value = String(view.rules[name]);
+    return h('div', { class: 'row rule' }, h('div', { class: 'grow' }, h('b', {}, label), h('div', { class: 'muted small' }, hint)), box);
+  };
+  const costs = [...new Set([...HINT_COSTS, view.rules.hint_cost])].sort((a, b) => a - b);
+  const { job } = view;
+  return [h('h2', {}, 'Room rules'), h('div', { class: 'rules' }, pick('hint_cost', costs, hintWords),
+    Object.entries(view.choices).map(([name, values]) => pick(name, values, (value) => RULE_WORDS[value]))),
+  h('p', { class: 'muted small' }, job.room ? 'These are for the next multiworld. The room you have keeps its rules; you can change them on its page with a command like /option hint_cost 15. '
+    : job.state === 'done' && job.rules ? 'These are in the finished file too. ' : 'These go in the file when you generate. ',
+  view.own_rules ? h('button', { type: 'button', class: 'link', disabled: running, onclick: () => host('rules', { rules: null }) }, 'Use Archipelago\u2019s own settings') : null)];
 }
 
 const plainly = (said) => said.split('\n')[0].replace(/^[\w.]+(Error|Exception): /, '');
@@ -1515,6 +1541,8 @@ function hostJob(view) {
     const step = (number, ...kids) => h('li', {}, h('span', { class: 'mark' }, number), h('div', { class: 'grow' }, kids[0]), kids.slice(1));
     const link = h('input', { type: 'text', class: 'grow', placeholder: 'https://archipelago.gg/room/\u2026', 'aria-label': 'Room link', spellcheck: 'false' });
     return h('div', { class: 'note' }, h('b', { class: 'good' }, 'The multiworld is ready. '), h('span', { class: 'muted' }, `${job.slots.length} slots, ${clock(job.time)}${job.tries > 1 ? `, after ${job.tries} tries` : ''}`),
+      job.rules === null ? h('p', { class: 'warn' }, 'The room rules could not be put in this file. It has those of Archipelago\u2019s own settings.') : null,
+      job.changed && !job.room ? h('p', { class: 'warn' }, 'The room rules in this file were changed. If you had uploaded it before, upload it again.') : null,
       h('ul', { class: 'checklist' },
         step('1', ['Upload ', h('span', { class: 'mono' }, job.file), ' on the website, then press "Create New Room" there.'], h('button', { type: 'button', onclick: () => host_folder() }, 'Show the file'), h('button', { type: 'button', class: 'primary', onclick: () => openLink('https://archipelago.gg/uploads') }, 'Open the upload page')),
         job.room ? step('\u2713', 'The room is in Archway') : step('2', ['Add the room to Archway', h('form', { class: 'row', onsubmit: async (event) => {
@@ -1542,7 +1570,6 @@ function renderHost() {
   const bad = view.slots.filter((slot) => slot.problem).length;
   const checked = view.slots.length && view.slots.every((slot) => slot.checked);
   const input = h('input', { type: 'file', multiple: true, accept: '.yaml,.yml', hidden: true, onchange: () => takeYamls([...input.files]) });
-  const rules = Object.entries(view.rules || {}).filter(([, value]) => value);
   const top = page.scrollTop;
   fill(page, h('div', { class: 'settings library' }, h('h1', {}, 'Host a multiworld'),
     h('p', { class: 'muted' }, 'Collect everybody\u2019s yamls, and Archway has your Archipelago make the multiworld from them.'),
@@ -1555,13 +1582,13 @@ function renderHost() {
       h('span', { class: 'muted small' }, 'or drop files on this page')),
     view.slots.length ? hostSlots(view) : h('p', { class: 'muted' }, 'None yet. A corrected yaml with the same file name replaces the old one.'),
     view.problem ? h('p', { class: 'warn' }, `Archipelago could not check them: ${view.problem}`) : null,
+    hostRules(view, running),
     view.slots.length ? h('div', { class: 'row wrap' },
       h('button', { type: 'button', class: 'primary', disabled: running || bad > 0 || view.checking || !view.ready, onclick: () => host('generate', { spoiler: H.spoiler }) }, running ? 'Generating\u2026' : 'Generate'),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: H.spoiler, onchange: (event) => { H.spoiler = event.target.checked; event.target.blur(); } }), 'With a spoiler log'),
       h('span', { class: 'grow muted' }, view.checking ? 'Archipelago is reading them\u2026' : bad ? `${bad} need${bad === 1 ? 's' : ''} attention` : checked ? 'All good' : ''),
       h('button', { type: 'button', class: 'link', disabled: running || view.checking, onclick: () => host('check') }, 'Check again'),
-      h('button', { type: 'button', class: 'link', disabled: running, onclick: () => { if (window.confirm('Take all yamls off this page? The files they came from stay.')) host('remove'); } }, 'Start over')) : null,
-    rules.length ? h('p', { class: 'muted small' }, `Rules of the room, from Archipelago\u2019s own settings: ${rules.map(([name, value]) => `${HOST_RULES[name]} ${value}${name === 'hint_cost' ? '%' : ''}`).join(', ')}. To change them, edit server_options in `, h('span', { class: 'mono' }, view.rules_file), ' before generating.') : null));
+      h('button', { type: 'button', class: 'link', disabled: running, onclick: () => { if (window.confirm('Take all yamls off this page? The files they came from stay.')) host('remove'); } }, 'Start over')) : null));
   page.scrollTop = top;
 }
 
