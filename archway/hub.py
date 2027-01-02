@@ -201,6 +201,7 @@ class Hub:
             "takes_file": bool(profile and "patch" in profile.get("settings", {})),
             "connects_in_game": bool(profile and profile["address"].get("via") == "ingame"),
             "setup": self._setup.get(game["id"]),
+            "checking": bool(profile and profile.get("setup")) and not self._setup.get(game["id"]),     # its list has not been looked through yet
             "settings": game.get("settings", {}),
             "settings_schema": profile.get("settings", {}) if profile else {},
             "art": self.art_view(game["id"]),

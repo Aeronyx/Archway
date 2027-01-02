@@ -6,7 +6,7 @@ How the launcher in `archway/` is put together, what each part relies on, and ho
 
 **Its job is to set a game up the first time and to make starting it easy.** It works beside Archipelago's clients, PopTracker and the website and does not replace what they already do well. A feature that serves neither setting up nor starting needs a good reason to be here.
 
-- **A page per game**: what the game still needs, with links and buttons; once that is there, Play. Play checks the room, finds it again if it moved or fell asleep, opens the tracker if wanted, starts a controller bridge if chosen, and starts the game and its client with the address filled in.
+- **A page per game**: what the game still needs, with links and buttons; only once all of it is there, Play ("Play anyway" in the menu is for a list that is wrong). Play checks the room, finds it again if it moved or fell asleep, opens the tracker if wanted, starts a controller bridge if chosen, and starts the game and its client with the address filled in.
 - **Archipelago**: the text client. Log, Items and Hints, in the words, order and colours of Archipelago's own client. The log also holds what was found while nobody was connected.
 - **Yamls**: the yaml maker.
 - **Settings**: the room link and shared tools.

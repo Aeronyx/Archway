@@ -166,7 +166,9 @@ class SetupHub(Finding, unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(server.stop)
         port = await server.start()
 
+        self.assertTrue(hub.game_view(hub.config.games[0])["checking"])       # Play waits until the list has been looked through
         status, body = await post(port, "/api/games/me/setup", {})
+        self.assertFalse(body["game"]["checking"])
         items = {item["id"]: item for item in body["items"]}
         self.assertEqual((status, body["game"]["setup"]), (200, {"done": 1, "total": 3, "tracker": False}))
         await post(port, "/api/games/me/options", {"settings": {"game_exe": items["start"]["use"]}})

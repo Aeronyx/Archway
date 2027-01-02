@@ -374,12 +374,15 @@ async function choosePicture(game) {
 }
 
 // ---------------------------------------------------------------- side
+// Whether its setup list still has something to do, or has not been looked through yet. Play waits for it.
+const unfinished = (game) => game.checking || !!game.setup && game.setup.done < game.setup.total;
+
 function sideLine(game) {
   if (S.busy[game.id] || game.starting) return ['Starting\u2026', ''];
   if (game.warning) return ['No mods', 'warn'];
   if (game.running) return ['Running', 'good'];
   if (game.fetching) return ['Getting file\u2026', ''];
-  if (game.problems.length) return ['Needs setup', 'warn'];
+  if (!game.checking && (game.problems.length || unfinished(game))) return ['Needs setup', 'warn'];
   return [game.slot, ''];
 }
 
@@ -502,18 +505,18 @@ function updateText() {
 }
 
 // ---------------------------------------------------------------- a game
-// First what it still needs, and once that is there, Play.
+// First what it still needs, and only once that is all there, Play. "Play anyway" in the menu is for a list that is wrong.
 function renderGame() {
   const page = draw('game', renderGame);
   if (!page || S.page !== 'game') return;
   const game = currentGame();
   if (!game) { show('add'); return; }
-  const unfinished = game.setup && game.setup.done < game.setup.total;
+  const waits = unfinished(game);
   refill(page, game.id, gameHead(game), h('div', { class: 'scroll body' },
     game.warning ? h('div', { class: 'note alert', role: 'alert' }, h('b', {}, 'Running without its mods. '), game.warning) : null,
-    unfinished || S.setupOpen === game.id ? setupList(game, !unfinished) : null,
-    game.problems.length && !unfinished && game.setup ? game.problems.map((problem) => h('div', { class: 'note' }, problem)) : null,
-    game.problems.length ? null : readyList(game)));
+    waits || S.setupOpen === game.id ? setupList(game, !waits) : null,
+    game.problems.length && !waits && game.setup ? game.problems.map((problem) => h('div', { class: 'note' }, problem)) : null,
+    game.problems.length || waits && !game.running ? null : readyList(game)));
 }
 
 function gameHead(game) {
@@ -521,9 +524,9 @@ function gameHead(game) {
   const hero = picture(game, 'hero', 'head');
   if (hero) hero.style.objectPosition = `center ${game.art.at}%`;
   let main = null;
-  if (!game.problems.length) {
+  if (!game.problems.length && (!unfinished(game) || starting || game.running)) {
     main = h('button', { class: 'primary big', type: 'button', disabled: !!starting || game.running, onclick: () => play(game, {}) }, starting ? 'Starting\u2026' : game.running ? 'Running' : 'Play');
-  } else if (!game.setup) {
+  } else if (!game.setup && !game.checking) {
     main = h('button', { class: 'primary big', type: 'button', onclick: () => setupDialog(game) }, 'Set up');
   }
   const head = h('header', { class: 'head' }, hero, h('div', { class: 'shade' }),
@@ -531,6 +534,7 @@ function gameHead(game) {
     h('div', { class: 'who' }, h('h1', {}, game.name), h('div', { class: 'slot' }, game.slot)),
     h('button', { class: 'more', type: 'button', 'aria-label': 'More', onclick: (event) => openMenu(event.currentTarget, [
       game.running ? ['Start again', () => play(game, { again: true })] : null,
+      unfinished(game) && !game.problems.length && !game.running && !starting ? ['Play anyway', () => play(game, {})] : null,
       game.takes_file && S.state.room.url ? ['Get file again', () => attempt(() => api('POST', `/api/games/${game.id}/fetch`), 'File downloaded')] : null,
       game.takes_file && game.settings.patch ? ['Show file', () => attempt(() => api('POST', `/api/games/${game.id}/folder`))] : null,
       game.setup ? ['Setup', () => { S.setupOpen = game.id; renderPage(); }] : null,
@@ -575,7 +579,7 @@ function readyList(game) {
 // ---------------------------------------------------------------- setting a game up
 // Archway looks again whenever the player comes back to the window, so installing something ticks it off.
 async function loadSetup(game, body) {
-  if (!game || !game.setup) return;
+  if (!game || !game.setup && !game.checking) return;
   const ask = (S.setupAsk[game.id] || 0) + 1;
   S.setupAsk[game.id] = ask;
   const result = await attempt(() => api('POST', `/api/games/${game.id}/setup`, body));
